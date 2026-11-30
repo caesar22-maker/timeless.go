@@ -971,7 +971,19 @@ const Shop = {
             </div>
 
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Alamat Lengkap Pengiriman / Lokasi Toko *</label>
+              <div class="flex items-center justify-between mb-1">
+                <label class="block text-xs font-semibold text-slate-700">Alamat Lengkap Pengiriman / Lokasi Toko *</label>
+                <button 
+                  type="button" 
+                  onclick="Shop.detectExactCheckoutLocation()" 
+                  id="btn-checkout-gps"
+                  class="px-2.5 py-0.5 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-md transition flex items-center gap-1 shadow-xs active:scale-95 cursor-pointer"
+                  title="Deteksi otomatis lokasi GPS presisi"
+                >
+                  <i class="fa-solid fa-crosshairs text-sky-200"></i>
+                  <span>GPS Presisi</span>
+                </button>
+              </div>
               <textarea id="order-cust-address" required rows="2" class="w-full text-sm px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 leading-relaxed" placeholder="Jl. Pasar Baru No. 45 RT 02/03, Kelurahan...">${Util.escapeHtml(cust.address || '')}</textarea>
             </div>
 
@@ -1057,13 +1069,46 @@ const Shop = {
     document.body.insertAdjacentHTML('beforeend', checkoutModalHtml);
   },
 
+  detectExactCheckoutLocation: async function() {
+    const btn = document.getElementById("btn-checkout-gps");
+    const addrInput = document.getElementById("order-cust-address");
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-sky-200"></i> <span>Mendeteksi...</span>`;
+    }
+    try {
+      if (typeof MapService !== "undefined" && MapService.getUserExactLocation) {
+        const loc = await MapService.getUserExactLocation();
+        window._checkoutCoords = loc.coords;
+        if (typeof MapService.reverseGeocode === "function") {
+          const rev = await MapService.reverseGeocode(loc.coords[0], loc.coords[1]);
+          if (rev && rev.address && addrInput) {
+            addrInput.value = rev.address;
+          }
+        }
+        if (typeof App !== "undefined" && App.showToast) {
+          App.showToast(`GPS terdeteksi presisi (Akurasi: ±${Math.round(loc.accuracy || 10)}m)`, "success");
+        }
+      }
+    } catch (err) {
+      if (typeof App !== "undefined" && App.showToast) {
+        App.showToast("Gagal mendeteksi GPS: " + (err.message || "Izin tidak diberikan"), "warning");
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-crosshairs text-sky-200"></i> <span>GPS Presisi</span>`;
+      }
+    }
+  },
+
   previewCheckoutRouteMap: function() {
     const name = document.getElementById("order-cust-name")?.value || "Pelanggan";
     const address = document.getElementById("order-cust-address")?.value || "";
     const phone = document.getElementById("order-cust-phone")?.value || "";
     const cust = (typeof Storage !== "undefined" && Storage.getCustomerAccount) ? Storage.getCustomerAccount() : {};
-    let coords = null;
-    if (cust && cust.address && cust.address.trim() === address.trim() && (cust.coords || cust.destinationCoords)) {
+    let coords = window._checkoutCoords || null;
+    if (!coords && cust && cust.address && cust.address.trim() === address.trim() && (cust.coords || cust.destinationCoords)) {
       coords = cust.coords || cust.destinationCoords;
     }
     if (typeof Orders !== "undefined" && Orders.openRouteMapModal) {
@@ -1103,8 +1148,8 @@ const Shop = {
     const notes = document.getElementById("order-notes").value.trim();
 
     // Selesaikan koordinat tujuan pengiriman secara akurat untuk rute peta
-    let destinationCoords = null;
-    if (cust && cust.address && cust.address.trim() === customerAddress.trim() && (cust.coords || cust.destinationCoords)) {
+    let destinationCoords = window._checkoutCoords || null;
+    if (!destinationCoords && cust && cust.address && cust.address.trim() === customerAddress.trim() && (cust.coords || cust.destinationCoords)) {
       destinationCoords = cust.coords || cust.destinationCoords;
     }
     if (!destinationCoords && typeof MapService !== "undefined") {

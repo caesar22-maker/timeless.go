@@ -801,7 +801,7 @@ const App = {
             <p class="text-xs text-slate-500 mt-1">
               ${isBuyer 
                 ? 'Masuk dengan Akun Google Anda untuk memesan barang. Dibatasi 1 akun pembeli aktif per perangkat.' 
-                : 'Masuk dengan Akun Google admin, lalu masukkan password keamanan admin ("timeless").'}
+                : 'Masuk dengan Akun Google admin, lalu masukkan password keamanan admin.'}
             </p>
             ${isBuyer && currentBuyer ? `
               <div class="mt-2.5 p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 text-xs text-left flex items-start gap-2">
@@ -1174,11 +1174,26 @@ const App = {
               />
             </div>
 
-            <!-- 4. Complete Address Input -->
+            <!-- 4. Complete Address Input with Real-Time High-Accuracy GPS Detection -->
             <div>
-              <label class="block text-xs font-bold uppercase text-slate-700 mb-1.5 flex items-center gap-1.5">
-                <i class="fa-solid fa-location-dot text-rose-500"></i> 4. Alamat Lengkap Pengiriman / Lokasi Toko *
-              </label>
+              <div class="flex items-center justify-between mb-1.5">
+                <label class="text-xs font-bold uppercase text-slate-700 flex items-center gap-1.5">
+                  <i class="fa-solid fa-location-dot text-rose-500"></i> 4. Alamat Lengkap Pengiriman / Lokasi Toko *
+                </label>
+                <button 
+                  type="button" 
+                  onclick="App.detectUserExactLocation()"
+                  id="btn-detect-gps"
+                  class="px-2.5 py-1 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition flex items-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
+                  title="Deteksi lokasi koordinat GPS presisi tinggi dari perangkat Anda"
+                >
+                  <i class="fa-solid fa-crosshairs text-sky-200"></i>
+                  <span>Gunakan Lokasi GPS Presisi</span>
+                </button>
+              </div>
+
+              <div id="profile-gps-accuracy-badge" class="hidden text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1.5 rounded-xl items-center gap-2 mb-2"></div>
+
               <textarea 
                 id="cust-address-input" 
                 required 
@@ -1264,7 +1279,7 @@ const App = {
     }, 450);
   },
 
-  syncProfileMap: async function() {
+  syncProfileMap: async function(explicitCoords = null) {
     const addressInput = document.getElementById("cust-address-input");
     const nameInput = document.getElementById("cust-full-name");
     const addr = addressInput ? addressInput.value.trim() : "";
@@ -1272,9 +1287,12 @@ const App = {
 
     if (typeof MapService === "undefined") return;
 
+    const coordsToUse = explicitCoords || window._profileCurrentCoords || null;
+
     const syncResult = await MapService.renderSynchronizedMap("profile-route-leaflet-map", {
       customerAddress: addr,
       customerName: name,
+      destinationCoords: coordsToUse,
       isLiveTracking: false,
       allowDragDestination: true,
       onDestinationMoved: (info) => {
@@ -1291,6 +1309,65 @@ const App = {
       const badge = document.getElementById("profile-map-distance-badge");
       if (badge) {
         badge.textContent = `Jarak: ${syncResult.routeInfo.distanceKm} km (±${syncResult.routeInfo.durationMinutes} mnt)`;
+      }
+    }
+  },
+
+  detectUserExactLocation: async function() {
+    const btn = document.getElementById("btn-detect-gps");
+    const badge = document.getElementById("profile-gps-accuracy-badge");
+    const addrInput = document.getElementById("cust-address-input");
+
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-sky-200"></i> <span>Mendeteksi GPS...</span>`;
+    }
+
+    try {
+      if (typeof MapService === "undefined" || !MapService.getUserExactLocation) {
+        throw new Error("Layanan Geolocation belum siap.");
+      }
+
+      const loc = await MapService.getUserExactLocation();
+      window._profileCurrentCoords = loc.coords;
+
+      // Update badge akurasi GPS
+      if (badge) {
+        badge.classList.remove("hidden");
+        badge.classList.add("flex");
+        badge.innerHTML = `
+          <i class="fa-solid fa-circle-check text-emerald-600 text-sm"></i>
+          <span><b>GPS Presisi Aktif:</b> ${loc.coords[0].toFixed(5)}, ${loc.coords[1].toFixed(5)} (Akurasi: ±${Math.round(loc.accuracy || 10)} meter)</span>
+        `;
+      }
+
+      // Reverse geocode ke alamat jalan jika online / tersedia
+      if (typeof MapService.reverseGeocode === "function") {
+        const rev = await MapService.reverseGeocode(loc.coords[0], loc.coords[1]);
+        if (rev && rev.address && addrInput) {
+          addrInput.value = rev.address;
+        }
+      }
+
+      // Sinkronkan peta profil dengan koordinat presisi tinggi
+      await this.syncProfileMap(loc.coords);
+
+      this.showToast(`Lokasi GPS presisi terhubung (Akurasi: ±${Math.round(loc.accuracy || 10)}m)`, "success");
+    } catch (err) {
+      console.warn("Gagal mendeteksi lokasi GPS:", err);
+      this.showToast("Gagal mendeteksi lokasi GPS otomatis: " + (err.message || "Izin lokasi diperlukan"), "warning");
+      if (badge) {
+        badge.classList.remove("hidden");
+        badge.classList.add("flex");
+        badge.innerHTML = `
+          <i class="fa-solid fa-triangle-exclamation text-amber-500"></i>
+          <span class="text-amber-800">GPS perangkat tidak dapat diakses (${err.message || "Izin ditolak"}). Anda tetap dapat menggeser pin merah di peta.</span>
+        `;
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-crosshairs text-sky-200"></i> <span>Gunakan Lokasi GPS Presisi</span>`;
       }
     }
   },
@@ -1337,6 +1414,7 @@ const App = {
       address,
       coords: resolvedCoords,
       destinationCoords: resolvedCoords,
+      exactGps: Boolean(window._profileCurrentCoords),
       avatar,
       updatedAt: new Date().toISOString()
     };

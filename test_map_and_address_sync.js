@@ -31,28 +31,81 @@ const sandbox = {
   console: console,
   setTimeout: setTimeout,
   clearTimeout: clearTimeout,
-  navigator: { onLine: false },
+  navigator: {
+    onLine: false,
+    geolocation: {
+      getCurrentPosition: (success, error, options) => {
+        success({
+          coords: {
+            latitude: -7.9540,
+            longitude: 112.6140,
+            accuracy: 8.5,
+            heading: null,
+            speed: null
+          },
+          timestamp: Date.now()
+        });
+      },
+      watchPosition: (success, error, options) => {
+        success({
+          coords: {
+            latitude: -7.9540,
+            longitude: 112.6140,
+            accuracy: 8.5,
+            heading: null,
+            speed: null
+          },
+          timestamp: Date.now()
+        });
+        return 999;
+      },
+      clearWatch: (id) => {}
+    }
+  },
   localStorage: mockLocalStorage,
   document: mockDocument,
   BroadcastChannel: class { postMessage() {} close() {} },
   L: {
     divIcon: (opts) => ({ type: 'divIcon', ...opts }),
     latLngBounds: (pts) => ({ pts }),
-    map: () => ({
-      setView: () => {},
-      fitBounds: () => {},
-      on: () => {},
-      invalidateSize: () => {}
-    }),
-    marker: (coords, opts) => ({
+    circle: (coords, opts) => ({
       coords,
       opts,
-      bindPopup: () => {},
-      openPopup: () => {},
       setLatLng: () => {},
-      getLatLng: () => ({ lat: coords[0], lng: coords[1] }),
-      on: () => {}
+      setRadius: () => {},
+      addTo: () => ({})
     }),
+    map: () => {
+      const m = {
+        setView: () => m,
+        fitBounds: () => m,
+        on: () => m,
+        invalidateSize: () => m,
+        removeLayer: () => m,
+        getZoom: () => 13
+      };
+      return m;
+    },
+    marker: (coords, opts) => {
+      const m = {
+        coords,
+        opts,
+        bindPopup: () => m,
+        openPopup: () => m,
+        setLatLng: (latlng) => {
+          if (Array.isArray(latlng)) {
+            m.coords = latlng;
+          } else if (latlng && typeof latlng === 'object') {
+            m.coords = [latlng.lat, latlng.lng];
+          }
+          return m;
+        },
+        getLatLng: () => ({ lat: m.coords[0], lng: m.coords[1] }),
+        on: () => m,
+        addTo: () => m
+      };
+      return m;
+    },
     polyline: (wps, opts) => ({ wps, opts, addTo: () => ({}) }),
     tileLayer: () => ({ addTo: () => ({}) })
   }
@@ -298,6 +351,88 @@ async function runMapAndAddressSyncTests() {
   assert(sessionCust.googleEmail === "budi.santoso.malang@gmail.com", "Session customer email persisted");
   assert(sessionCust.address === newCustAddr, "Session customer address persisted");
   assert(sessionCust.coords && sessionCust.coords[0] === -8.1320, "Session customer coordinates preserved after session re-verification");
+
+  // -------------------------------------------------------------
+  // TEST SUITE 7: Login Page Security Check (Password Removal)
+  // -------------------------------------------------------------
+  console.log("\nTest Suite 7: Login Page Security Check (Password Removal)");
+
+  const indexHtml = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, 'js/app.js'), 'utf8');
+
+  // Verify that the password "timeless" is not exposed in index.html in UI labels, placeholders, or hints
+  const hasExposedPasswordInIndex = indexHtml.includes('("timeless")') || indexHtml.includes('password "timeless"') || indexHtml.includes('kata sandi "timeless"');
+  assert(!hasExposedPasswordInIndex, 'Security verified: Password ("timeless") removed from all login cards, helper texts, and footers in index.html');
+
+  // Verify that the password is not exposed in Google Auth modal UI in app.js
+  const hasExposedPasswordInAppModal = appJs.includes('("timeless")');
+  assert(!hasExposedPasswordInAppModal, 'Security verified: Password ("timeless") removed from Google Auth modal in js/app.js');
+
+  // -------------------------------------------------------------
+  // TEST SUITE 8: Real-Time High-Accuracy Geolocation (GPS)
+  // -------------------------------------------------------------
+  console.log("\nTest Suite 8: Real-Time High-Accuracy Geolocation (GPS)");
+
+  // 1. MapService.getUserExactLocation
+  const exactLoc = await MapService.getUserExactLocation();
+  assert(exactLoc && exactLoc.isExact === true, "MapService.getUserExactLocation returns exact position");
+  assert(exactLoc.coords[0] === -7.9540 && exactLoc.coords[1] === 112.6140, "Exact GPS coords match mock device position [-7.9540, 112.6140]");
+  assert(exactLoc.accuracy === 8.5, "High-accuracy GPS precision reported: ±8.5 meters");
+
+  // 2. Storage persistence of exact GPS
+  const storedGps = Storage.getUserExactGpsCoords();
+  assert(storedGps && storedGps.coords[0] === -7.9540, "Exact GPS coordinates persisted in storage");
+  assert(storedGps.accuracy === 8.5, "GPS accuracy level persisted in storage");
+
+  // 3. Reverse geocoding
+  const rev = await MapService.reverseGeocode(-7.9540, 112.6140);
+  assert(rev && typeof rev.address === "string" && rev.address.length > 0, `Reverse geocoding produces valid address: "${rev.address}"`);
+
+  // 4. Live user tracking (watchPosition)
+  let watchUpdateCalled = false;
+  const watchId = MapService.startTrackingUserLocation((pos) => {
+    watchUpdateCalled = true;
+  });
+  assert(watchId !== null, "startTrackingUserLocation initiates watchPosition listener");
+  assert(watchUpdateCalled === true, "Position change callback triggered in real-time");
+  MapService.stopTrackingUserLocation();
+  assert(MapService._watchId === null, "stopTrackingUserLocation properly clears watch");
+
+  // 5. User live pin icon
+  const userPin = MapService.createUserLivePinIcon("Lokasi Saya (GPS)");
+  assert(userPin && userPin.type === "divIcon" && (userPin.className === "user-live-gps-pin" || userPin.html.includes("user-live-gps-pin")), "createUserLivePinIcon generates pulsing live GPS icon");
+
+  // -------------------------------------------------------------
+  // TEST SUITE 9: GPS Accuracy Circle & Live User Marker Map Integration
+  // -------------------------------------------------------------
+  console.log("\nTest Suite 9: GPS Accuracy Circle & Live User Marker Map Integration");
+
+  const mapCtrl = await MapService.renderSynchronizedMap("profile-route-leaflet-map", {
+    customerAddress: newCustAddr,
+    customerName: "Bpk. Budi Santoso",
+    allowDragDestination: true
+  });
+
+  assert(mapCtrl !== null, "renderSynchronizedMap successfully initialized with GPS support");
+  assert(typeof mapCtrl.locateUserLive === "function", "Map controller exposes locateUserLive method");
+  assert(typeof mapCtrl.startLiveTrackingUser === "function", "Map controller exposes startLiveTrackingUser method");
+  assert(typeof mapCtrl.stopLiveTrackingUser === "function", "Map controller exposes stopLiveTrackingUser method");
+
+  // Test locateUserLive execution
+  const liveResult = await mapCtrl.locateUserLive(false);
+  assert(liveResult && liveResult.coords[0] === -7.9540, "locateUserLive centers on exact GPS location");
+  assert(mapCtrl.userMarker !== null, "Live user GPS marker created on map");
+  assert(mapCtrl.userCircle !== null, "Live high-accuracy circle created on map");
+
+  // Test App.detectUserExactLocation
+  assert(typeof App.detectUserExactLocation === "function", "App exposes detectUserExactLocation method");
+  await App.detectUserExactLocation();
+  assert(sandbox.window._profileCurrentCoords[0] === -7.9540, "App.detectUserExactLocation sets window._profileCurrentCoords to exact GPS");
+
+  // Test Shop.detectExactCheckoutLocation
+  assert(typeof Shop.detectExactCheckoutLocation === "function", "Shop exposes detectExactCheckoutLocation method");
+  await Shop.detectExactCheckoutLocation();
+  assert(sandbox.window._checkoutCoords[0] === -7.9540, "Shop.detectExactCheckoutLocation sets window._checkoutCoords to exact GPS");
 
   // Summary
   console.log("\n===============================================================");

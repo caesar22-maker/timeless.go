@@ -81,6 +81,226 @@ const MapService = {
   // Cache geocoding dinamis
   _geocodeCache: {},
 
+  // Real-Time High-Accuracy Geolocation State
+  _watchId: null,
+  _lastLiveUserCoords: null,
+  _lastLiveUserAccuracy: null,
+
+  /**
+   * Mendapatkan Lokasi GPS Presisi Tinggi Pengguna Secara Real-Time (HTML5 Geolocation)
+   * Menggunakan enableHighAccuracy: true dengan penanganan timeout dan penyimpanan koordinat akurat
+   */
+  getUserExactLocation: function(options = {}) {
+    return new Promise((resolve, reject) => {
+      if (typeof window === "undefined" || !window.navigator || !window.navigator.geolocation) {
+        // Fallback jika di lingkungan test/Node atau tanpa modul GPS
+        if (typeof Storage !== "undefined" && Storage.getUserExactGpsCoords) {
+          const stored = Storage.getUserExactGpsCoords();
+          if (stored && stored.coords) {
+            return resolve({
+              coords: stored.coords,
+              accuracy: stored.accuracy || 10,
+              timestamp: stored.timestamp || Date.now(),
+              isExact: true,
+              source: "Stored Exact GPS Location"
+            });
+          }
+        }
+        const err = new Error("Fitur Geolocation tidak didukung di perangkat atau peramban ini.");
+        err.code = "GEOLOCATION_UNSUPPORTED";
+        return reject(err);
+      }
+
+      const geoOptions = {
+        enableHighAccuracy: true,
+        timeout: options.timeout || 15000,
+        maximumAge: options.maximumAge !== undefined ? options.maximumAge : 0
+      };
+
+      window.navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = Number(pos.coords.latitude);
+          const lng = Number(pos.coords.longitude);
+          const accuracy = Number(pos.coords.accuracy) || 10;
+          const coords = [lat, lng];
+
+          this._lastLiveUserCoords = coords;
+          this._lastLiveUserAccuracy = accuracy;
+
+          if (typeof Storage !== "undefined" && Storage.setUserExactGpsCoords) {
+            Storage.setUserExactGpsCoords(coords, accuracy);
+          }
+
+          resolve({
+            coords,
+            accuracy,
+            heading: pos.coords.heading || null,
+            speed: pos.coords.speed || null,
+            timestamp: pos.timestamp || Date.now(),
+            isExact: true,
+            source: "HTML5 GPS Geolocation Real-Time"
+          });
+        },
+        (err) => {
+          // Jika GPS perangkat timeout/error, periksa apakah ada koordinat persisten yang tersimpan
+          if (typeof Storage !== "undefined" && Storage.getUserExactGpsCoords) {
+            const stored = Storage.getUserExactGpsCoords();
+            if (stored && stored.coords) {
+              return resolve({
+                coords: stored.coords,
+                accuracy: stored.accuracy || 25,
+                timestamp: stored.timestamp || Date.now(),
+                isExact: true,
+                source: "Stored Exact GPS Location (Fallback)"
+              });
+            }
+          }
+          reject(err);
+        },
+        geoOptions
+      );
+    });
+  },
+
+  /**
+   * Memulai Pelacakan Lokasi Pengguna Secara Real-Time (Watch Position)
+   * Terus memantau pergerakan pengguna dengan akurasi tinggi
+   */
+  startTrackingUserLocation: function(onPositionChanged, onError = null, options = {}) {
+    if (typeof window === "undefined" || !window.navigator || !window.navigator.geolocation) {
+      if (typeof onError === "function") {
+        onError(new Error("Fitur Geolocation tidak didukung"));
+      }
+      return null;
+    }
+
+    this.stopTrackingUserLocation();
+
+    const geoOptions = {
+      enableHighAccuracy: true,
+      timeout: options.timeout || 15000,
+      maximumAge: options.maximumAge !== undefined ? options.maximumAge : 1000
+    };
+
+    this._watchId = window.navigator.geolocation.watchPosition(
+      (pos) => {
+        const coords = [Number(pos.coords.latitude), Number(pos.coords.longitude)];
+        const accuracy = Number(pos.coords.accuracy) || 10;
+        this._lastLiveUserCoords = coords;
+        this._lastLiveUserAccuracy = accuracy;
+
+        if (typeof Storage !== "undefined" && Storage.setUserExactGpsCoords) {
+          Storage.setUserExactGpsCoords(coords, accuracy);
+        }
+
+        if (typeof onPositionChanged === "function") {
+          onPositionChanged({
+            coords,
+            accuracy,
+            heading: pos.coords.heading || null,
+            speed: pos.coords.speed || null,
+            timestamp: pos.timestamp || Date.now()
+          });
+        }
+      },
+      (err) => {
+        if (typeof onError === "function") {
+          onError(err);
+        }
+      },
+      geoOptions
+    );
+
+    return this._watchId;
+  },
+
+  /**
+   * Menghentikan Pelacakan Lokasi Pengguna Real-Time
+   */
+  stopTrackingUserLocation: function() {
+    if (this._watchId !== null && typeof window !== "undefined" && window.navigator && window.navigator.geolocation) {
+      window.navigator.geolocation.clearWatch(this._watchId);
+      this._watchId = null;
+    }
+  },
+
+  /**
+   * Reverse Geocoding Koordinat [lat, lng] Menjadi Alamat Jalan Manusiawi
+   * Menggunakan OpenStreetMap Nominatim API dengan fallback cerdas ke zona terdekat
+   */
+  reverseGeocode: async function(lat, lng) {
+    if (typeof window !== "undefined" && window.navigator && window.navigator.onLine) {
+      try {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 3000);
+        const res = await fetch(url, {
+          signal: controller.signal,
+          headers: { "Accept-Language": "id,en" }
+        });
+        clearTimeout(timeoutId);
+
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.display_name) {
+            return {
+              address: data.display_name,
+              road: (data.address && data.address.road) || "",
+              suburb: (data.address && (data.address.suburb || data.address.village)) || "",
+              city: (data.address && (data.address.city || data.address.county)) || "Malang",
+              source: "OpenStreetMap Reverse Geocoding"
+            };
+          }
+        }
+      } catch (e) {
+        // Abaikan kegagalan jaringan
+      }
+    }
+
+    // Fallback Proximity Resolving dari Kamus Terverifikasi
+    let nearestKey = "kendalpayak";
+    let minDist = Infinity;
+    for (const [key, coords] of Object.entries(this.KNOWN_LOCATIONS)) {
+      const d = this.calculateDistanceKm([lat, lng], coords);
+      if (d < minDist) {
+        minDist = d;
+        nearestKey = key;
+      }
+    }
+    const nameFormatted = nearestKey.split(" ").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+    return {
+      address: `Jl. Area ${nameFormatted}, Malang (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
+      road: nameFormatted,
+      city: "Malang",
+      source: "Local Proximity Resolver"
+    };
+  },
+
+  /**
+   * Membuat Icon Marker Pin Pengguna Live GPS (User Live Pin)
+   */
+  createUserLivePinIcon: function(label = "Lokasi Saya (GPS)") {
+    if (typeof L === "undefined") return null;
+    return L.divIcon({
+      className: "user-live-gps-pin",
+      html: `
+        <div class="relative cursor-pointer group select-none flex items-center justify-center">
+          <span class="absolute w-8 h-8 rounded-full bg-blue-500/35 animate-ping"></span>
+          <span class="absolute w-6 h-6 rounded-full bg-sky-400/50"></span>
+          <div class="w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-xl flex items-center justify-center text-white">
+            <span class="w-1.5 h-1.5 rounded-full bg-white"></span>
+          </div>
+          <div class="absolute -bottom-5 left-1/2 -translate-x-1/2 bg-blue-950 text-white text-[9px] font-bold px-2 py-0.5 rounded shadow whitespace-nowrap border border-blue-400 flex items-center gap-1 z-10">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+            ${label}
+          </div>
+        </div>
+      `,
+      iconSize: [32, 32],
+      iconAnchor: [16, 16]
+    });
+  },
+
   /**
    * Mendapatkan Titik Asal Resmi Toko (Store Origin)
    * Mengambil data toko yang dikonfigurasi di store settings/database
@@ -189,6 +409,27 @@ const MapService = {
                 message: `Titik peta disinkronkan dengan akun pembeli aktif: ${custAcc.name || custAcc.googleEmail}`
               };
             }
+          }
+        }
+      }
+    } catch (e) {}
+
+    // 2b. Sinkronisasi dengan Koordinat GPS Presisi Tersimpan
+    try {
+      if (typeof Storage !== "undefined" && Storage.getUserExactGpsCoords) {
+        const exactGps = Storage.getUserExactGpsCoords();
+        if (exactGps && Array.isArray(exactGps.coords) && exactGps.coords.length === 2 && !isNaN(exactGps.coords[0]) && !isNaN(exactGps.coords[1])) {
+          const custAcc = (typeof Storage.getCustomerAccount === "function") ? Storage.getCustomerAccount() : null;
+          if ((custAcc && custAcc.exactGps) || (exactGps.address && cleanStr && exactGps.address.toLowerCase().includes(cleanStr.toLowerCase()))) {
+            return {
+              coords: [Number(exactGps.coords[0]), Number(exactGps.coords[1])],
+              accuracy: exactGps.accuracy || 10,
+              status: "EXACT_GPS",
+              source: "GPS Perangkat Presisi Tinggi",
+              isExact: true,
+              confidence: "HIGH",
+              message: `Koordinat GPS presisi terdeteksi (Akurasi: ±${Math.round(exactGps.accuracy || 10)}m)`
+            };
           }
         }
       }
@@ -538,7 +779,10 @@ const MapService = {
     const map = L.map(containerId, {
       zoomControl: true,
       attributionControl: true
-    }).setView(originCoords, 13);
+    });
+    if (map && typeof map.setView === "function") {
+      map.setView(originCoords, 13);
+    }
 
     mapEl._leaflet_instance = map;
 
@@ -722,26 +966,90 @@ const MapService = {
       }
     }
 
-    // 6. INTERAKTIVITAS: SINKRONISASI PIN TUJUAN SECARA REAL-TIME JIKA DIUBAH / DIGESER
-    if (config.allowDragDestination) {
-      const handleDestinationUpdate = async (newLatLng) => {
-        const newCoords = [newLatLng.lat, newLatLng.lng];
-        // Hitung ulang rute secara real-time
-        const updatedRoute = await MapService.calculateRoute(originCoords, newCoords);
-        drawRoute(updatedRoute.waypoints, 0);
-        updateDestPopup(newCoords, updatedRoute.distanceKm, updatedRoute.durationMinutes);
-        map.fitBounds(L.latLngBounds([originCoords, newCoords, ...updatedRoute.waypoints]), { padding: [45, 45] });
+    // 6. LIVE USER GPS MARKER & REAL-TIME ACCURACY CIRCLE
+    let userMarker = null;
+    let userCircle = null;
 
-        if (typeof config.onDestinationMoved === "function") {
-          config.onDestinationMoved({
-            coords: newCoords,
-            distanceKm: updatedRoute.distanceKm,
-            durationMinutes: updatedRoute.durationMinutes,
-            summary: updatedRoute.summary
-          });
+    const updateUserLiveMarker = (coords, accuracy = 15, shouldPan = false) => {
+      if (typeof L === "undefined") return;
+      const cleanCoords = [Number(coords[0]), Number(coords[1])];
+
+      if (!userMarker) {
+        userMarker = L.marker(cleanCoords, {
+          icon: MapService.createUserLivePinIcon("Lokasi Saya (GPS)"),
+          zIndexOffset: 1100
+        }).addTo(map);
+
+        userMarker.bindPopup(`
+          <div class="p-1 text-xs">
+            <div class="flex items-center gap-1.5 text-blue-700 font-bold mb-1">
+              <i class="fa-solid fa-crosshairs"></i> Posisi GPS Presisi Anda
+            </div>
+            <p class="text-[11px] text-slate-700 font-mono">GPS: ${cleanCoords[0].toFixed(5)}, ${cleanCoords[1].toFixed(5)}</p>
+            <p class="text-[10px] text-emerald-600 font-bold mt-1">Akurasi Perangkat: ±${Math.round(accuracy)} meter</p>
+          </div>
+        `);
+      } else if (typeof userMarker.setLatLng === "function") {
+        userMarker.setLatLng(cleanCoords);
+      }
+
+      if (typeof L.circle === "function") {
+        if (!userCircle) {
+          userCircle = L.circle(cleanCoords, {
+            radius: Math.max(10, Number(accuracy) || 15),
+            color: "#2563eb",
+            fillColor: "#60a5fa",
+            fillOpacity: 0.18,
+            weight: 1.5
+          }).addTo(map);
+        } else {
+          if (typeof userCircle.setLatLng === "function") userCircle.setLatLng(cleanCoords);
+          if (typeof userCircle.setRadius === "function") userCircle.setRadius(Math.max(10, Number(accuracy) || 15));
         }
-      };
+      }
 
+      if (shouldPan && typeof map.setView === "function") {
+        map.setView(cleanCoords, 16, { animate: true });
+        if (userMarker && typeof userMarker.openPopup === "function") {
+          userMarker.openPopup();
+        }
+      }
+    };
+
+    // Tampilkan penanda GPS tersimpan jika ada
+    try {
+      if (typeof Storage !== "undefined" && Storage.getUserExactGpsCoords) {
+        const storedGps = Storage.getUserExactGpsCoords();
+        if (storedGps && Array.isArray(storedGps.coords) && storedGps.coords.length === 2) {
+          updateUserLiveMarker(storedGps.coords, storedGps.accuracy, false);
+        }
+      }
+    } catch (e) {}
+
+    // 7. INTERAKTIVITAS: SINKRONISASI PIN TUJUAN SECARA REAL-TIME JIKA DIUBAH / DIGESER
+    const handleDestinationUpdate = async (newLatLng) => {
+      const newCoords = [newLatLng.lat, newLatLng.lng];
+      // Hitung ulang rute secara real-time
+      const updatedRoute = await MapService.calculateRoute(originCoords, newCoords);
+      drawRoute(updatedRoute.waypoints, 0);
+      updateDestPopup(newCoords, updatedRoute.distanceKm, updatedRoute.durationMinutes);
+      if (map && typeof map.fitBounds === "function" && typeof L !== "undefined" && typeof L.latLngBounds === "function") {
+        try {
+          map.fitBounds(L.latLngBounds([originCoords, newCoords, ...updatedRoute.waypoints]), { padding: [45, 45] });
+        } catch (err) {}
+      }
+
+      if (typeof config.onDestinationMoved === "function") {
+        config.onDestinationMoved({
+          coords: newCoords,
+          distanceKm: updatedRoute.distanceKm,
+          durationMinutes: updatedRoute.durationMinutes,
+          summary: updatedRoute.summary
+        });
+      }
+    };
+
+    if (config.allowDragDestination) {
       // Event geser pin (dragend)
       destMarker.on("dragend", function(e) {
         handleDestinationUpdate(e.target.getLatLng());
@@ -767,12 +1075,25 @@ const MapService = {
       storeMarker,
       destMarker,
       truckMarker,
+      userMarker,
+      userCircle,
       originCoords,
       destCoords,
       destDetails,
       routeInfo,
       waypoints,
-      fitBounds: () => map.fitBounds(L.latLngBounds([originCoords, destCoords, ...waypoints]), { padding: [45, 45] }),
+      fitBounds: () => {
+        if (map && typeof map.fitBounds === "function" && typeof L !== "undefined" && typeof L.latLngBounds === "function") {
+          try {
+            const pts = [originCoords, destCoords, ...waypoints];
+            if (userMarker && typeof userMarker.getLatLng === "function") {
+              const uPos = userMarker.getLatLng();
+              pts.push([uPos.lat, uPos.lng]);
+            }
+            map.fitBounds(L.latLngBounds(pts), { padding: [45, 45] });
+          } catch (e) {}
+        }
+      },
       centerStore: () => { map.setView(originCoords, 15, { animate: true }); storeMarker.openPopup(); },
       centerDestination: () => { map.setView(destCoords, 15, { animate: true }); destMarker.openPopup(); },
       centerTruck: () => {
@@ -780,6 +1101,37 @@ const MapService = {
           map.setView(truckMarker.getLatLng(), 15, { animate: true });
           truckMarker.openPopup();
         }
+      },
+      centerUser: () => {
+        if (userMarker && typeof userMarker.getLatLng === "function") {
+          map.setView(userMarker.getLatLng(), 16, { animate: true });
+          userMarker.openPopup();
+        }
+      },
+      locateUserLive: async function(shouldUpdateDestination = false) {
+        try {
+          const loc = await MapService.getUserExactLocation();
+          updateUserLiveMarker(loc.coords, loc.accuracy, true);
+          if (shouldUpdateDestination && typeof handleDestinationUpdate === "function") {
+            if (destMarker && typeof destMarker.setLatLng === "function") {
+              destMarker.setLatLng({ lat: loc.coords[0], lng: loc.coords[1] });
+            }
+            await handleDestinationUpdate({ lat: loc.coords[0], lng: loc.coords[1] });
+          }
+          return loc;
+        } catch (err) {
+          console.warn("Gagal mendeteksi lokasi GPS:", err);
+          return null;
+        }
+      },
+      startLiveTrackingUser: function(onPosChanged = null) {
+        return MapService.startTrackingUserLocation((pos) => {
+          updateUserLiveMarker(pos.coords, pos.accuracy, false);
+          if (typeof onPosChanged === "function") onPosChanged(pos);
+        });
+      },
+      stopLiveTrackingUser: function() {
+        MapService.stopTrackingUserLocation();
       }
     };
   },

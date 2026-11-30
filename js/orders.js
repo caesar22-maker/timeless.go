@@ -144,6 +144,7 @@ const Orders = {
       });
 
       if (syncResult) {
+        this.currentMapCtrl = syncResult;
         this.currentMap = syncResult.map;
         this.currentTruckMarker = syncResult.truckMarker;
         this.currentWaypoints = syncResult.waypoints;
@@ -195,8 +196,33 @@ const Orders = {
     }
   },
 
+  centerOnUserLiveGps: async function() {
+    if (this.currentMapCtrl && typeof this.currentMapCtrl.locateUserLive === 'function') {
+      const loc = await this.currentMapCtrl.locateUserLive(false);
+      if (loc && typeof App !== 'undefined' && App.showToast) {
+        App.showToast(`Lokasi GPS presisi terhubung (Akurasi: ±${Math.round(loc.accuracy || 10)}m)`, "success");
+      }
+    } else if (typeof MapService !== 'undefined' && MapService.getUserExactLocation) {
+      try {
+        const loc = await MapService.getUserExactLocation();
+        if (this.currentMap && typeof this.currentMap.setView === 'function') {
+          this.currentMap.setView(loc.coords, 16, { animate: true });
+        }
+        if (typeof App !== 'undefined' && App.showToast) {
+          App.showToast(`Lokasi GPS presisi terhubung (Akurasi: ±${Math.round(loc.accuracy || 10)}m)`, "success");
+        }
+      } catch (e) {
+        if (typeof App !== 'undefined' && App.showToast) {
+          App.showToast("Gagal membaca GPS perangkat: " + (e.message || "Izin tidak diberikan"), "warning");
+        }
+      }
+    }
+  },
+
   fitMapBounds: function() {
-    if (this.currentMap && this.currentWaypoints && typeof this.currentMap.fitBounds === 'function' && typeof L !== 'undefined' && typeof L.latLngBounds === 'function') {
+    if (this.currentMapCtrl && typeof this.currentMapCtrl.fitBounds === 'function') {
+      this.currentMapCtrl.fitBounds();
+    } else if (this.currentMap && this.currentWaypoints && typeof this.currentMap.fitBounds === 'function' && typeof L !== 'undefined' && typeof L.latLngBounds === 'function') {
       this.currentMap.fitBounds(L.latLngBounds(this.currentWaypoints), { padding: [50, 50], animate: true });
     }
   },
@@ -323,6 +349,9 @@ const Orders = {
                 </button>
                 <button onclick="window._modalMapCtrl?.fitBounds()" class="px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 rounded-lg transition">
                   <i class="fa-solid fa-route"></i> Rute Penuh
+                </button>
+                <button onclick="window._modalMapCtrl?.locateUserLive(true)" class="px-2.5 py-1 text-xs font-bold text-sky-700 hover:bg-sky-50 rounded-lg transition border border-sky-300 bg-sky-50/60" title="Deteksi lokasi GPS presisi Anda dan hubungkan rute">
+                  <i class="fa-solid fa-crosshairs text-sky-600"></i> Lokasi GPS Saya
                 </button>
               </div>
 
@@ -701,6 +730,13 @@ const Orders = {
                 title="Tampilkan Seluruh Rute Perjalanan"
               >
                 <i class="fa-solid fa-route text-blue-400"></i> Rute Penuh
+              </button>
+              <button 
+                onclick="Orders.centerOnUserLiveGps()" 
+                class="px-2.5 py-1.5 bg-sky-700 hover:bg-sky-600 text-white rounded-lg text-xs font-bold border border-sky-500 transition flex items-center gap-1 shadow-xs"
+                title="Pusatkan Peta ke Lokasi GPS Presisi Perangkat Saya"
+              >
+                <i class="fa-solid fa-location-crosshairs text-sky-200"></i> GPS Saya
               </button>
               <button 
                 onclick="Orders.openRouteMapModal(Orders.currentOrderTracked)" 
