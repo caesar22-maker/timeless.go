@@ -6839,7 +6839,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "WMS-214",
-            "sku": "B03171",
+            "sku": "B03172",
             "name": "TISU BASAH MITU BANDED 2/50'S @24",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -6999,7 +6999,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "WMS-219",
-            "sku": "B03326",
+            "sku": "B03327",
             "name": "TISU BASAH MITU 15'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Rtg",
@@ -7031,7 +7031,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "WMS-220",
-            "sku": "B03028",
+            "sku": "B03029",
             "name": "TISU BASAH MITU 1ST GIRL 4'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -7063,7 +7063,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "WMS-221",
-            "sku": "B03027",
+            "sku": "B03030",
             "name": "TISU BASAH MITU TWIN 4'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -7159,7 +7159,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "WMS-224",
-            "sku": "1204250001",
+            "sku": "1204250002",
             "name": "PAPAYE FACEWASH SCRUB LECORA 110ML @PCS",
             "category": "Kosmetik",
             "unit": "Pack",
@@ -12711,7 +12711,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "SHOP-214",
-            "sku": "B03171",
+            "sku": "B03172",
             "name": "TISU BASAH MITU BANDED 2/50'S @24",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -12821,7 +12821,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "SHOP-219",
-            "sku": "B03326",
+            "sku": "B03327",
             "name": "TISU BASAH MITU 15'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Rtg",
@@ -12843,7 +12843,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "SHOP-220",
-            "sku": "B03028",
+            "sku": "B03029",
             "name": "TISU BASAH MITU 1ST GIRL 4'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -12865,7 +12865,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "SHOP-221",
-            "sku": "B03027",
+            "sku": "B03030",
             "name": "TISU BASAH MITU TWIN 4'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -12931,7 +12931,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "SHOP-224",
-            "sku": "1204250001",
+            "sku": "1204250002",
             "name": "PAPAYE FACEWASH SCRUB LECORA 110ML @PCS",
             "category": "Kosmetik",
             "unit": "Pack",

@@ -864,7 +864,12 @@ const WMS = {
   },
 
   saveInbound: function(event = null, customPayload = null) {
-    if (event && event.preventDefault) event.preventDefault();
+    if (event && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    } else if (event && !customPayload && typeof event === 'object') {
+      customPayload = event;
+      event = null;
+    }
     const data = Storage.getData();
 
     let itemId, qty, price, supplier, refDoc, operator, notes;
@@ -889,17 +894,11 @@ const WMS = {
     const item = (data.wmsItems || []).find(i => i.id === itemId || i.sku === itemId || (i.name && itemId && i.name.toLowerCase() === itemId.toLowerCase()));
     if (!item) return { success: false, error: "Barang tidak ditemukan" };
 
-    // 1. Update WMS Item stock
+    // 1. Update WMS Item stock (Warehouse Physical Receiving)
     item.stock = (Number(item.stock) || 0) + qty;
     if (supplier) item.supplier = supplier;
     if (item.stock > item.minStock && item.status !== "Aman") {
       item.status = "Aman";
-    }
-
-    // 2. Synchronize stock to shopProducts
-    const shopProd = (data.shopProducts || []).find(p => p.sku === item.sku || p.id === item.id || p.name.toLowerCase() === item.name.toLowerCase());
-    if (shopProd) {
-      shopProd.stock = item.stock;
     }
 
     // 3. Automatically generate Goods Receipt Report (Berita Acara Penerimaan Barang)
@@ -1003,10 +1002,9 @@ const WMS = {
         if (p.description) {
           w.notes = p.description;
         }
-        // Pastikan stok WMS minimal catalog stock + 100 agar operasional gudang aman
-        const minStockReq = (typeof p.stock === 'number') ? (p.stock + 100) : 100;
-        if (typeof w.stock !== 'number' || w.stock < minStockReq) {
-          w.stock = minStockReq + 20;
+        // Preserve existing WMS stock as primary source of truth
+        if (typeof w.stock !== 'number') {
+          w.stock = 0;
         }
       } else {
         const newItem = {
@@ -1127,8 +1125,13 @@ const WMS = {
   },
 
   // PENYIMPANAN OUTBOUND DENGAN SINKRONISASI STOK ATOMIK & SURAT BUKTI PENGELUARAN BARANG
-  saveOutbound: function(event, customPayload = null) {
-    if (event && event.preventDefault) event.preventDefault();
+  saveOutbound: function(event = null, customPayload = null) {
+    if (event && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    } else if (event && !customPayload && typeof event === 'object') {
+      customPayload = event;
+      event = null;
+    }
 
     // Snapshot state awal untuk rollback atomik jika terjadi kegagalan
     const snapshot = JSON.stringify(Storage.getData());
@@ -1269,6 +1272,9 @@ const WMS = {
       Storage.saveData(data);
       if (typeof Storage !== 'undefined' && Storage.saveWarehouseRecord) {
         Storage.saveWarehouseRecord(item);
+      }
+      if (shopProd && typeof Storage !== 'undefined' && Storage.saveProduct) {
+        Storage.saveProduct(shopProd);
       }
       if (typeof Storage !== 'undefined' && Storage.saveDocument) {
         Storage.saveDocument(outboundDoc);
@@ -1595,12 +1601,6 @@ const WMS = {
     const diff = realStock - oldStock;
     item.stock = realStock;
 
-    // Sync to shopProducts
-    const shopProd = (data.shopProducts || []).find(p => p.sku === item.sku || p.id === item.id || p.name.toLowerCase() === item.name.toLowerCase());
-    if (shopProd) {
-      shopProd.stock = item.stock;
-    }
-
     if (!data.wmsLogs) data.wmsLogs = [];
     data.wmsLogs.push({
       id: "LOG-" + Date.now().toString().slice(-5),
@@ -1615,6 +1615,9 @@ const WMS = {
     });
 
     Storage.saveData(data);
+    if (typeof Storage !== 'undefined' && Storage.saveWarehouseRecord) {
+      Storage.saveWarehouseRecord(item);
+    }
     App.closeModal('wms-opname-modal');
     App.showToast(`Stock opname untuk "${item.name}" berhasil disimpan! Stok fisik kini ${realStock} ${item.unit}.`, "success");
     this.render();
@@ -1887,13 +1890,22 @@ const WMS = {
       data.wmsItems.push(newItem);
     }
 
-    // Also sync to shopProducts if exists
+    const targetItem = existingId ? data.wmsItems.find(i => i.id === existingId) : data.wmsItems[data.wmsItems.length - 1];
+
+    // Sync metadata to shopProducts if exists (without overwriting catalog retail stock)
     const sp = (data.shopProducts || []).find(p => p.sku === sku || p.name.toLowerCase() === name.toLowerCase());
     if (sp) {
-      sp.stock = stock;
+      sp.name = name;
+      sp.category = category;
+      sp.unit = unit;
+      if (image) sp.image = image;
+      if (notes) sp.description = notes;
     }
 
     Storage.saveData(data);
+    if (targetItem && typeof Storage !== 'undefined' && Storage.saveWarehouseRecord) {
+      Storage.saveWarehouseRecord(targetItem);
+    }
     App.closeModal('wms-item-modal');
     App.showToast(`Barang "${name}" berhasil disimpan di posisi ${rack}!`, "success");
     this.render();
@@ -2520,7 +2532,7 @@ const WMS = {
 
       const catStock = typeof p.stock === 'number' ? p.stock : 50;
       const existing = (data.wmsItems && data.wmsItems[idx]) ? data.wmsItems[idx] : {};
-      const stock = (existing.stock && existing.stock >= catStock + 100) ? existing.stock : (catStock + 120);
+      const stock = (typeof existing.stock === 'number') ? existing.stock : (typeof p.stock === 'number' ? p.stock + 120 : 120);
       const minStock = existing.minStock || 25;
       const maxStock = Math.max(500, stock + 100);
       const status = stock <= (minStock / 2) ? "Kritis" : stock <= minStock ? "Menipis" : "Aman";

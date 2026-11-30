@@ -7176,7 +7176,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "WMS-214",
-            "sku": "B03171",
+            "sku": "B03172",
             "name": "TISU BASAH MITU BANDED 2/50'S @24",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -7336,7 +7336,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "WMS-219",
-            "sku": "B03326",
+            "sku": "B03327",
             "name": "TISU BASAH MITU 15'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Rtg",
@@ -7368,7 +7368,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "WMS-220",
-            "sku": "B03028",
+            "sku": "B03029",
             "name": "TISU BASAH MITU 1ST GIRL 4'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -7400,7 +7400,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "WMS-221",
-            "sku": "B03027",
+            "sku": "B03030",
             "name": "TISU BASAH MITU TWIN 4'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -7496,7 +7496,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "WMS-224",
-            "sku": "1204250001",
+            "sku": "1204250002",
             "name": "PAPAYE FACEWASH SCRUB LECORA 110ML @PCS",
             "category": "Kosmetik",
             "unit": "Pack",
@@ -13048,7 +13048,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "SHOP-214",
-            "sku": "B03171",
+            "sku": "B03172",
             "name": "TISU BASAH MITU BANDED 2/50'S @24",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -13158,7 +13158,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "SHOP-219",
-            "sku": "B03326",
+            "sku": "B03327",
             "name": "TISU BASAH MITU 15'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Rtg",
@@ -13180,7 +13180,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "SHOP-220",
-            "sku": "B03028",
+            "sku": "B03029",
             "name": "TISU BASAH MITU 1ST GIRL 4'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -13202,7 +13202,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "SHOP-221",
-            "sku": "B03027",
+            "sku": "B03030",
             "name": "TISU BASAH MITU TWIN 4'S @12",
             "category": "Keperluan Bayi & Anak",
             "unit": "Pack",
@@ -13268,7 +13268,7 @@ const DEFAULT_STORE_DATA = {
         },
         {
             "id": "SHOP-224",
-            "sku": "1204250001",
+            "sku": "1204250002",
             "name": "PAPAYE FACEWASH SCRUB LECORA 110ML @PCS",
             "category": "Kosmetik",
             "unit": "Pack",
@@ -16173,13 +16173,8 @@ const Storage = {
       category: w.category || "Sembako",
       rack: w.rack || "Rak A-01-01",
       zone: w.zone || "Zona A",
-      aisle: w.aisle || "",
-      bin: w.bin || "",
-      tier: w.tier || "",
-      coordinates: w.coordinates || "",
-      capacity: Number(w.capacity || 250),
-      stock: Number(w.stock || 0),
-      min_stock: Number(w.minStock || 10),
+      stock: Number(w.stock !== undefined ? w.stock : 0),
+      min_stock: Number(w.minStock !== undefined ? w.minStock : 10),
       unit: w.unit || "Pack",
       status: w.status || "Aman",
       image_url: w.image || "",
@@ -16192,22 +16187,44 @@ const Storage = {
   },
 
   cloudToWms: function(row) {
+    var rack = row.rack || "Rak A-01-01";
+    var rackParts = rack.split(' ');
+    var rackCode = rackParts[1] || "A-01-01";
+    var segs = rackCode.split('-');
+    var zoneLetter = segs[0] || (row.zone ? row.zone.replace('Zona ', '') : 'A');
+    var aisleNum = segs[1] || "01";
+    var binNum = segs[2] || "01";
+    var stock = Number(row.stock !== undefined ? row.stock : 0);
+    var minStock = Number(row.min_stock !== undefined ? row.min_stock : 10);
+    var maxStock = 500;
+    var status = row.status || (stock <= (minStock / 2) ? "Kritis" : stock <= minStock ? "Menipis" : "Aman");
+
     return {
       id: row.id,
       sku: row.sku || "",
       name: row.name,
       category: row.category || "Sembako",
-      rack: row.rack || "Rak A-01-01",
-      zone: row.zone || "Zona A",
-      aisle: row.aisle || ("Lorong " + (row.rack || "Rak A-01").split(' ')[1]?.split('-').slice(0, 2).join('-')),
-      bin: row.bin || ("Bin " + (row.rack || "A-01-01").split('-')[2]),
-      tier: row.tier || "Level 1",
-      coordinates: row.coordinates || ("Zona " + (row.rack || "A-01-01")),
-      capacity: Number(row.capacity || 250),
-      stock: Number(row.stock || 0),
-      minStock: Number(row.min_stock || 10),
+      rack: rack,
+      zone: row.zone || ("Zona " + zoneLetter),
+      zoneCode: zoneLetter,
+      aisle: "Lorong " + zoneLetter + "-" + aisleNum,
+      bin: "Bin " + binNum,
+      tier: "Level 1",
+      level: 1,
+      coordinates: "Zona " + rack,
+      gridPosition: {
+        zone: zoneLetter,
+        aisle: aisleNum,
+        bay: aisleNum,
+        level: 1,
+        slot: binNum
+      },
+      capacity: maxStock,
+      stock: stock,
+      minStock: minStock,
+      maxStock: maxStock,
       unit: row.unit || "Pack",
-      status: row.status || "Aman",
+      status: status,
       image: row.image_url || "https://images.unsplash.com/photo-1582293041079-7814c2f12063?w=500",
       supplier: row.supplier || "",
       batchNo: row.batch_no || "",
@@ -16310,7 +16327,17 @@ const Storage = {
       const localData = this.getData();
 
       if (productsRes.status === 'fulfilled' && productsRes.value.data && productsRes.value.data.length > 0) {
-        localData.shopProducts = productsRes.value.data.map(r => this.cloudToProduct(r));
+        const cloudProducts = productsRes.value.data.map(r => this.cloudToProduct(r));
+        if (!localData.shopProducts || localData.shopProducts.length === 0) {
+          localData.shopProducts = cloudProducts;
+        } else {
+          const map = new Map(localData.shopProducts.map(p => [p.id, p]));
+          cloudProducts.forEach(cp => {
+            const existing = map.get(cp.id);
+            map.set(cp.id, existing ? { ...existing, ...cp } : cp);
+          });
+          localData.shopProducts = Array.from(map.values());
+        }
       }
 
       if (ordersRes.status === 'fulfilled' && ordersRes.value.data) {
@@ -16318,7 +16345,17 @@ const Storage = {
       }
 
       if (wmsRes.status === 'fulfilled' && wmsRes.value.data && wmsRes.value.data.length > 0) {
-        localData.wmsItems = wmsRes.value.data.map(r => this.cloudToWms(r));
+        const cloudWms = wmsRes.value.data.map(r => this.cloudToWms(r));
+        if (!localData.wmsItems || localData.wmsItems.length === 0) {
+          localData.wmsItems = cloudWms;
+        } else {
+          const map = new Map(localData.wmsItems.map(w => [w.id, w]));
+          cloudWms.forEach(cw => {
+            const existing = map.get(cw.id);
+            map.set(cw.id, existing ? { ...existing, ...cw } : cw);
+          });
+          localData.wmsItems = Array.from(map.values());
+        }
       }
 
       if (docsRes.status === 'fulfilled' && docsRes.value.data && docsRes.value.data.length > 0) {
@@ -16414,8 +16451,18 @@ const Storage = {
     return true;
   },
 
-  // Save / Update Single Product to Supabase (hanya cloud — local sudah dihandle saveData())
+  // Save / Update Single Product (Local & Cloud Supabase)
   saveProduct: async function(product) {
+    const data = this.getData();
+    if (!data.shopProducts) data.shopProducts = [];
+    const idx = data.shopProducts.findIndex(p => p.id === product.id);
+    if (idx === -1) {
+      data.shopProducts.unshift(product);
+    } else {
+      data.shopProducts[idx] = product;
+    }
+    this.saveLocalData(data);
+
     if (this.client && this.isSupabaseConfigured()) {
       try {
         const cloudProd = this.productToCloud(product);
@@ -16933,33 +16980,6 @@ const Storage = {
               }
             }
 
-            // Ensure initial WMS stock is higher than catalog stock by at least 100 units (without overwriting catalog stock)
-            if (Array.isArray(parsed.wmsItems) && Array.isArray(parsed.shopProducts)) {
-              parsed.wmsItems.forEach(w => {
-                const sp = parsed.shopProducts.find(p => p.sku === w.sku || (p.name && w.name && p.name.toLowerCase() === w.name.toLowerCase()));
-                const minReq = (sp && typeof sp.stock === 'number') ? (sp.stock + 100) : 100;
-                if (typeof w.stock !== 'number' || w.stock < minReq) {
-                  w.stock = (sp && typeof sp.stock === 'number') ? (sp.stock + 120) : 120;
-                }
-              });
-
-              // WMS Item Master Sync (Starting from Item #1):
-              // Keep SKU, name, category/type, unit, and base attributes consistent with Product Catalog
-              parsed.shopProducts.forEach((p, idx) => {
-                let w = parsed.wmsItems.find(item => item.sku === p.sku || item.id === `WMS-${String(idx + 1).padStart(3, '0')}`);
-                if (!w && parsed.wmsItems[idx]) {
-                  w = parsed.wmsItems[idx];
-                }
-                if (w) {
-                  w.name = p.name;
-                  w.sku = p.sku;
-                  w.category = p.category;
-                  w.unit = p.unit;
-                  if (p.image && (!w.image || w.image.includes('placeholder'))) w.image = p.image;
-                  if (p.description) w.notes = p.description;
-                }
-              });
-            }
 
             if (!parsed.wmsLogs || !Array.isArray(parsed.wmsLogs)) parsed.wmsLogs = JSON.parse(JSON.stringify(DEFAULT_STORE_DATA.wmsLogs || []));
             if (!parsed.documents || !Array.isArray(parsed.documents) || parsed.documents.length < 3) parsed.documents = JSON.parse(JSON.stringify(DEFAULT_STORE_DATA.documents || []));
@@ -19071,7 +19091,12 @@ const WMS = {
   },
 
   saveInbound: function(event = null, customPayload = null) {
-    if (event && event.preventDefault) event.preventDefault();
+    if (event && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    } else if (event && !customPayload && typeof event === 'object') {
+      customPayload = event;
+      event = null;
+    }
     const data = Storage.getData();
 
     let itemId, qty, price, supplier, refDoc, operator, notes;
@@ -19096,17 +19121,11 @@ const WMS = {
     const item = (data.wmsItems || []).find(i => i.id === itemId || i.sku === itemId || (i.name && itemId && i.name.toLowerCase() === itemId.toLowerCase()));
     if (!item) return { success: false, error: "Barang tidak ditemukan" };
 
-    // 1. Update WMS Item stock
+    // 1. Update WMS Item stock (Warehouse Physical Receiving)
     item.stock = (Number(item.stock) || 0) + qty;
     if (supplier) item.supplier = supplier;
     if (item.stock > item.minStock && item.status !== "Aman") {
       item.status = "Aman";
-    }
-
-    // 2. Synchronize stock to shopProducts
-    const shopProd = (data.shopProducts || []).find(p => p.sku === item.sku || p.id === item.id || p.name.toLowerCase() === item.name.toLowerCase());
-    if (shopProd) {
-      shopProd.stock = item.stock;
     }
 
     // 3. Automatically generate Goods Receipt Report (Berita Acara Penerimaan Barang)
@@ -19210,10 +19229,9 @@ const WMS = {
         if (p.description) {
           w.notes = p.description;
         }
-        // Pastikan stok WMS minimal catalog stock + 100 agar operasional gudang aman
-        const minStockReq = (typeof p.stock === 'number') ? (p.stock + 100) : 100;
-        if (typeof w.stock !== 'number' || w.stock < minStockReq) {
-          w.stock = minStockReq + 20;
+        // Preserve existing WMS stock as primary source of truth
+        if (typeof w.stock !== 'number') {
+          w.stock = 0;
         }
       } else {
         const newItem = {
@@ -19334,8 +19352,13 @@ const WMS = {
   },
 
   // PENYIMPANAN OUTBOUND DENGAN SINKRONISASI STOK ATOMIK & SURAT BUKTI PENGELUARAN BARANG
-  saveOutbound: function(event, customPayload = null) {
-    if (event && event.preventDefault) event.preventDefault();
+  saveOutbound: function(event = null, customPayload = null) {
+    if (event && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    } else if (event && !customPayload && typeof event === 'object') {
+      customPayload = event;
+      event = null;
+    }
 
     // Snapshot state awal untuk rollback atomik jika terjadi kegagalan
     const snapshot = JSON.stringify(Storage.getData());
@@ -19476,6 +19499,9 @@ const WMS = {
       Storage.saveData(data);
       if (typeof Storage !== 'undefined' && Storage.saveWarehouseRecord) {
         Storage.saveWarehouseRecord(item);
+      }
+      if (shopProd && typeof Storage !== 'undefined' && Storage.saveProduct) {
+        Storage.saveProduct(shopProd);
       }
       if (typeof Storage !== 'undefined' && Storage.saveDocument) {
         Storage.saveDocument(outboundDoc);
@@ -19802,12 +19828,6 @@ const WMS = {
     const diff = realStock - oldStock;
     item.stock = realStock;
 
-    // Sync to shopProducts
-    const shopProd = (data.shopProducts || []).find(p => p.sku === item.sku || p.id === item.id || p.name.toLowerCase() === item.name.toLowerCase());
-    if (shopProd) {
-      shopProd.stock = item.stock;
-    }
-
     if (!data.wmsLogs) data.wmsLogs = [];
     data.wmsLogs.push({
       id: "LOG-" + Date.now().toString().slice(-5),
@@ -19822,6 +19842,9 @@ const WMS = {
     });
 
     Storage.saveData(data);
+    if (typeof Storage !== 'undefined' && Storage.saveWarehouseRecord) {
+      Storage.saveWarehouseRecord(item);
+    }
     App.closeModal('wms-opname-modal');
     App.showToast(`Stock opname untuk "${item.name}" berhasil disimpan! Stok fisik kini ${realStock} ${item.unit}.`, "success");
     this.render();
@@ -20094,13 +20117,22 @@ const WMS = {
       data.wmsItems.push(newItem);
     }
 
-    // Also sync to shopProducts if exists
+    const targetItem = existingId ? data.wmsItems.find(i => i.id === existingId) : data.wmsItems[data.wmsItems.length - 1];
+
+    // Sync metadata to shopProducts if exists (without overwriting catalog retail stock)
     const sp = (data.shopProducts || []).find(p => p.sku === sku || p.name.toLowerCase() === name.toLowerCase());
     if (sp) {
-      sp.stock = stock;
+      sp.name = name;
+      sp.category = category;
+      sp.unit = unit;
+      if (image) sp.image = image;
+      if (notes) sp.description = notes;
     }
 
     Storage.saveData(data);
+    if (targetItem && typeof Storage !== 'undefined' && Storage.saveWarehouseRecord) {
+      Storage.saveWarehouseRecord(targetItem);
+    }
     App.closeModal('wms-item-modal');
     App.showToast(`Barang "${name}" berhasil disimpan di posisi ${rack}!`, "success");
     this.render();
@@ -20727,7 +20759,7 @@ const WMS = {
 
       const catStock = typeof p.stock === 'number' ? p.stock : 50;
       const existing = (data.wmsItems && data.wmsItems[idx]) ? data.wmsItems[idx] : {};
-      const stock = (existing.stock && existing.stock >= catStock + 100) ? existing.stock : (catStock + 120);
+      const stock = (typeof existing.stock === 'number') ? existing.stock : (typeof p.stock === 'number' ? p.stock + 120 : 120);
       const minStock = existing.minStock || 25;
       const maxStock = Math.max(500, stock + 100);
       const status = stock <= (minStock / 2) ? "Kritis" : stock <= minStock ? "Menipis" : "Aman";

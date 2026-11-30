@@ -508,13 +508,8 @@ const Storage = {
       category: w.category || "Sembako",
       rack: w.rack || "Rak A-01-01",
       zone: w.zone || "Zona A",
-      aisle: w.aisle || "",
-      bin: w.bin || "",
-      tier: w.tier || "",
-      coordinates: w.coordinates || "",
-      capacity: Number(w.capacity || 250),
-      stock: Number(w.stock || 0),
-      min_stock: Number(w.minStock || 10),
+      stock: Number(w.stock !== undefined ? w.stock : 0),
+      min_stock: Number(w.minStock !== undefined ? w.minStock : 10),
       unit: w.unit || "Pack",
       status: w.status || "Aman",
       image_url: w.image || "",
@@ -527,22 +522,44 @@ const Storage = {
   },
 
   cloudToWms: function(row) {
+    var rack = row.rack || "Rak A-01-01";
+    var rackParts = rack.split(' ');
+    var rackCode = rackParts[1] || "A-01-01";
+    var segs = rackCode.split('-');
+    var zoneLetter = segs[0] || (row.zone ? row.zone.replace('Zona ', '') : 'A');
+    var aisleNum = segs[1] || "01";
+    var binNum = segs[2] || "01";
+    var stock = Number(row.stock !== undefined ? row.stock : 0);
+    var minStock = Number(row.min_stock !== undefined ? row.min_stock : 10);
+    var maxStock = 500;
+    var status = row.status || (stock <= (minStock / 2) ? "Kritis" : stock <= minStock ? "Menipis" : "Aman");
+
     return {
       id: row.id,
       sku: row.sku || "",
       name: row.name,
       category: row.category || "Sembako",
-      rack: row.rack || "Rak A-01-01",
-      zone: row.zone || "Zona A",
-      aisle: row.aisle || ("Lorong " + (row.rack || "Rak A-01").split(' ')[1]?.split('-').slice(0, 2).join('-')),
-      bin: row.bin || ("Bin " + (row.rack || "A-01-01").split('-')[2]),
-      tier: row.tier || "Level 1",
-      coordinates: row.coordinates || ("Zona " + (row.rack || "A-01-01")),
-      capacity: Number(row.capacity || 250),
-      stock: Number(row.stock || 0),
-      minStock: Number(row.min_stock || 10),
+      rack: rack,
+      zone: row.zone || ("Zona " + zoneLetter),
+      zoneCode: zoneLetter,
+      aisle: "Lorong " + zoneLetter + "-" + aisleNum,
+      bin: "Bin " + binNum,
+      tier: "Level 1",
+      level: 1,
+      coordinates: "Zona " + rack,
+      gridPosition: {
+        zone: zoneLetter,
+        aisle: aisleNum,
+        bay: aisleNum,
+        level: 1,
+        slot: binNum
+      },
+      capacity: maxStock,
+      stock: stock,
+      minStock: minStock,
+      maxStock: maxStock,
       unit: row.unit || "Pack",
-      status: row.status || "Aman",
+      status: status,
       image: row.image_url || "https://images.unsplash.com/photo-1582293041079-7814c2f12063?w=500",
       supplier: row.supplier || "",
       batchNo: row.batch_no || "",
@@ -645,7 +662,17 @@ const Storage = {
       const localData = this.getData();
 
       if (productsRes.status === 'fulfilled' && productsRes.value.data && productsRes.value.data.length > 0) {
-        localData.shopProducts = productsRes.value.data.map(r => this.cloudToProduct(r));
+        const cloudProducts = productsRes.value.data.map(r => this.cloudToProduct(r));
+        if (!localData.shopProducts || localData.shopProducts.length === 0) {
+          localData.shopProducts = cloudProducts;
+        } else {
+          const map = new Map(localData.shopProducts.map(p => [p.id, p]));
+          cloudProducts.forEach(cp => {
+            const existing = map.get(cp.id);
+            map.set(cp.id, existing ? { ...existing, ...cp } : cp);
+          });
+          localData.shopProducts = Array.from(map.values());
+        }
       }
 
       if (ordersRes.status === 'fulfilled' && ordersRes.value.data) {
@@ -653,7 +680,17 @@ const Storage = {
       }
 
       if (wmsRes.status === 'fulfilled' && wmsRes.value.data && wmsRes.value.data.length > 0) {
-        localData.wmsItems = wmsRes.value.data.map(r => this.cloudToWms(r));
+        const cloudWms = wmsRes.value.data.map(r => this.cloudToWms(r));
+        if (!localData.wmsItems || localData.wmsItems.length === 0) {
+          localData.wmsItems = cloudWms;
+        } else {
+          const map = new Map(localData.wmsItems.map(w => [w.id, w]));
+          cloudWms.forEach(cw => {
+            const existing = map.get(cw.id);
+            map.set(cw.id, existing ? { ...existing, ...cw } : cw);
+          });
+          localData.wmsItems = Array.from(map.values());
+        }
       }
 
       if (docsRes.status === 'fulfilled' && docsRes.value.data && docsRes.value.data.length > 0) {
@@ -749,8 +786,18 @@ const Storage = {
     return true;
   },
 
-  // Save / Update Single Product to Supabase (hanya cloud — local sudah dihandle saveData())
+  // Save / Update Single Product (Local & Cloud Supabase)
   saveProduct: async function(product) {
+    const data = this.getData();
+    if (!data.shopProducts) data.shopProducts = [];
+    const idx = data.shopProducts.findIndex(p => p.id === product.id);
+    if (idx === -1) {
+      data.shopProducts.unshift(product);
+    } else {
+      data.shopProducts[idx] = product;
+    }
+    this.saveLocalData(data);
+
     if (this.client && this.isSupabaseConfigured()) {
       try {
         const cloudProd = this.productToCloud(product);
@@ -1268,33 +1315,6 @@ const Storage = {
               }
             }
 
-            // Ensure initial WMS stock is higher than catalog stock by at least 100 units (without overwriting catalog stock)
-            if (Array.isArray(parsed.wmsItems) && Array.isArray(parsed.shopProducts)) {
-              parsed.wmsItems.forEach(w => {
-                const sp = parsed.shopProducts.find(p => p.sku === w.sku || (p.name && w.name && p.name.toLowerCase() === w.name.toLowerCase()));
-                const minReq = (sp && typeof sp.stock === 'number') ? (sp.stock + 100) : 100;
-                if (typeof w.stock !== 'number' || w.stock < minReq) {
-                  w.stock = (sp && typeof sp.stock === 'number') ? (sp.stock + 120) : 120;
-                }
-              });
-
-              // WMS Item Master Sync (Starting from Item #1):
-              // Keep SKU, name, category/type, unit, and base attributes consistent with Product Catalog
-              parsed.shopProducts.forEach((p, idx) => {
-                let w = parsed.wmsItems.find(item => item.sku === p.sku || item.id === `WMS-${String(idx + 1).padStart(3, '0')}`);
-                if (!w && parsed.wmsItems[idx]) {
-                  w = parsed.wmsItems[idx];
-                }
-                if (w) {
-                  w.name = p.name;
-                  w.sku = p.sku;
-                  w.category = p.category;
-                  w.unit = p.unit;
-                  if (p.image && (!w.image || w.image.includes('placeholder'))) w.image = p.image;
-                  if (p.description) w.notes = p.description;
-                }
-              });
-            }
 
             if (!parsed.wmsLogs || !Array.isArray(parsed.wmsLogs)) parsed.wmsLogs = JSON.parse(JSON.stringify(DEFAULT_STORE_DATA.wmsLogs || []));
             if (!parsed.documents || !Array.isArray(parsed.documents) || parsed.documents.length < 3) parsed.documents = JSON.parse(JSON.stringify(DEFAULT_STORE_DATA.documents || []));
