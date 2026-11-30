@@ -1049,43 +1049,13 @@ const Storage = {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(CUSTOMER_ACCOUNT_KEY);
       localStorage.removeItem("GBA_DEVICE_ACTIVE_BUYER");
+      localStorage.removeItem("GBA_USER_EXACT_GPS");
     }
   },
 
   hasCustomerAccount: function() {
     const acc = this.getCustomerAccount();
     return Boolean(acc && acc.googleEmail && acc.name && acc.address);
-  },
-
-  getUserExactGpsCoords: function() {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const stored = localStorage.getItem("GBA_USER_EXACT_GPS");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed.coords) && parsed.coords.length === 2 && !isNaN(parsed.coords[0]) && !isNaN(parsed.coords[1])) {
-            return parsed;
-          }
-        }
-      }
-    } catch (e) {}
-    return null;
-  },
-
-  setUserExactGpsCoords: function(coords, accuracy = null, address = null) {
-    try {
-      if (typeof localStorage !== 'undefined' && Array.isArray(coords) && coords.length === 2) {
-        const payload = {
-          coords: [Number(coords[0]), Number(coords[1])],
-          accuracy: Number(accuracy) || 10,
-          address: address || null,
-          timestamp: Date.now()
-        };
-        localStorage.setItem("GBA_USER_EXACT_GPS", JSON.stringify(payload));
-        return payload;
-      }
-    } catch (e) {}
-    return null;
   },
 
   setupAuthListeners: function() {

@@ -1174,7 +1174,7 @@ const App = {
               />
             </div>
 
-            <!-- 4. Complete Address Input with Real-Time High-Accuracy GPS Detection -->
+            <!-- 4. Complete Address Input with Interactive Destination Search & Pin Placement -->
             <div>
               <div class="flex items-center justify-between mb-1.5">
                 <label class="text-xs font-bold uppercase text-slate-700 flex items-center gap-1.5">
@@ -1182,17 +1182,15 @@ const App = {
                 </label>
                 <button 
                   type="button" 
-                  onclick="App.detectUserExactLocation()"
-                  id="btn-detect-gps"
+                  onclick="App.syncProfileAddressToPin()"
+                  id="btn-sync-profile-pin"
                   class="px-2.5 py-1 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition flex items-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
-                  title="Deteksi lokasi koordinat GPS presisi tinggi dari perangkat Anda"
+                  title="Cari alamat dan tempatkan pin merah secara presisi di peta"
                 >
-                  <i class="fa-solid fa-crosshairs text-sky-200"></i>
-                  <span>Gunakan Lokasi GPS Presisi</span>
+                  <i class="fa-solid fa-location-dot text-rose-300"></i>
+                  <span>Cari & Tempatkan Pin</span>
                 </button>
               </div>
-
-              <div id="profile-gps-accuracy-badge" class="hidden text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1.5 rounded-xl items-center gap-2 mb-2"></div>
 
               <textarea 
                 id="cust-address-input" 
@@ -1202,7 +1200,10 @@ const App = {
                 placeholder="Contoh: Jl. Raya Kendalpayak No. 1A, Segaran, Kendalpayak, Kec. Pakisaji, Kabupaten Malang, Jawa Timur 65162 (Patokan depan Masjid Jami)" 
                 class="w-full text-xs px-3.5 py-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 bg-white leading-relaxed"
               >${Util.escapeHtml(cust.address || '')}</textarea>
-              <p class="text-[11px] text-slate-500 mt-1">Alamat ini akan otomatis dijadikan titik tujuan (Pin 2) rute armada pengiriman live GPS.</p>
+              <div class="flex items-center justify-between text-[11px] text-slate-500 mt-1">
+                <span>Alamat ini otomatis disinkronkan sebagai titik tujuan (Pin 2) armada pengiriman.</span>
+                <span id="cust-coords-badge" class="font-mono text-blue-700 font-bold"></span>
+              </div>
             </div>
 
             <!-- 5. Interactive Synchronized Route Map (Store Origin -> Customer Destination) -->
@@ -1301,6 +1302,10 @@ const App = {
         if (badge) {
           badge.textContent = `Jarak: ${info.distanceKm} km (±${info.durationMinutes} mnt)`;
         }
+        const coordsBadge = document.getElementById("cust-coords-badge");
+        if (coordsBadge) {
+          coordsBadge.textContent = `📍 ${info.coords[0].toFixed(5)}, ${info.coords[1].toFixed(5)}`;
+        }
       }
     });
 
@@ -1310,64 +1315,51 @@ const App = {
       if (badge) {
         badge.textContent = `Jarak: ${syncResult.routeInfo.distanceKm} km (±${syncResult.routeInfo.durationMinutes} mnt)`;
       }
+      const coordsBadge = document.getElementById("cust-coords-badge");
+      if (coordsBadge) {
+        coordsBadge.textContent = `📍 ${syncResult.destCoords[0].toFixed(5)}, ${syncResult.destCoords[1].toFixed(5)}`;
+      }
     }
   },
 
-  detectUserExactLocation: async function() {
-    const btn = document.getElementById("btn-detect-gps");
-    const badge = document.getElementById("profile-gps-accuracy-badge");
+  syncProfileAddressToPin: async function() {
+    const btn = document.getElementById("btn-sync-profile-pin");
     const addrInput = document.getElementById("cust-address-input");
+    const addr = addrInput ? addrInput.value.trim() : "";
+
+    if (!addr) {
+      this.showToast("Silakan tuliskan alamat lengkap terlebih dahulu.", "warning");
+      return;
+    }
 
     if (btn) {
       btn.disabled = true;
-      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-sky-200"></i> <span>Mendeteksi GPS...</span>`;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-rose-200"></i> <span>Mencari Koordinat...</span>`;
     }
 
     try {
-      if (typeof MapService === "undefined" || !MapService.getUserExactLocation) {
-        throw new Error("Layanan Geolocation belum siap.");
+      if (typeof MapService === "undefined" || !MapService.resolveDestinationDetails) {
+        throw new Error("Layanan Peta belum siap.");
       }
 
-      const loc = await MapService.getUserExactLocation();
-      window._profileCurrentCoords = loc.coords;
+      const destDetails = await MapService.resolveDestinationDetails(addr);
+      window._profileCurrentCoords = destDetails.coords;
 
-      // Update badge akurasi GPS
-      if (badge) {
-        badge.classList.remove("hidden");
-        badge.classList.add("flex");
-        badge.innerHTML = `
-          <i class="fa-solid fa-circle-check text-emerald-600 text-sm"></i>
-          <span><b>GPS Presisi Aktif:</b> ${loc.coords[0].toFixed(5)}, ${loc.coords[1].toFixed(5)} (Akurasi: ±${Math.round(loc.accuracy || 10)} meter)</span>
-        `;
+      await this.syncProfileMap(destDetails.coords);
+
+      const coordsBadge = document.getElementById("cust-coords-badge");
+      if (coordsBadge) {
+        coordsBadge.textContent = `📍 ${destDetails.coords[0].toFixed(5)}, ${destDetails.coords[1].toFixed(5)}`;
       }
 
-      // Reverse geocode ke alamat jalan jika online / tersedia
-      if (typeof MapService.reverseGeocode === "function") {
-        const rev = await MapService.reverseGeocode(loc.coords[0], loc.coords[1]);
-        if (rev && rev.address && addrInput) {
-          addrInput.value = rev.address;
-        }
-      }
-
-      // Sinkronkan peta profil dengan koordinat presisi tinggi
-      await this.syncProfileMap(loc.coords);
-
-      this.showToast(`Lokasi GPS presisi terhubung (Akurasi: ±${Math.round(loc.accuracy || 10)}m)`, "success");
+      this.showToast(`Pin tujuan berhasil disinkronkan ke [${destDetails.coords[0].toFixed(5)}, ${destDetails.coords[1].toFixed(5)}]`, "success");
     } catch (err) {
-      console.warn("Gagal mendeteksi lokasi GPS:", err);
-      this.showToast("Gagal mendeteksi lokasi GPS otomatis: " + (err.message || "Izin lokasi diperlukan"), "warning");
-      if (badge) {
-        badge.classList.remove("hidden");
-        badge.classList.add("flex");
-        badge.innerHTML = `
-          <i class="fa-solid fa-triangle-exclamation text-amber-500"></i>
-          <span class="text-amber-800">GPS perangkat tidak dapat diakses (${err.message || "Izin ditolak"}). Anda tetap dapat menggeser pin merah di peta.</span>
-        `;
-      }
+      console.warn("Gagal menyinkronkan pin tujuan:", err);
+      this.showToast("Gagal menemukan alamat: " + (err.message || "Periksa kembali alamat"), "warning");
     } finally {
       if (btn) {
         btn.disabled = false;
-        btn.innerHTML = `<i class="fa-solid fa-crosshairs text-sky-200"></i> <span>Gunakan Lokasi GPS Presisi</span>`;
+        btn.innerHTML = `<i class="fa-solid fa-location-dot text-rose-300"></i> <span>Cari & Tempatkan Pin</span>`;
       }
     }
   },
@@ -1414,7 +1406,6 @@ const App = {
       address,
       coords: resolvedCoords,
       destinationCoords: resolvedCoords,
-      exactGps: Boolean(window._profileCurrentCoords),
       avatar,
       updatedAt: new Date().toISOString()
     };

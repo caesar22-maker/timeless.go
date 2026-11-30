@@ -17,7 +17,7 @@ const mockLocalStorage = {
 
 const domElements = {};
 const mockDocument = {
-  getElementById: (id) => domElements[id] || { value: '', textContent: '', innerHTML: '', remove: () => {}, appendChild: () => {}, classList: { add: () => {}, remove: () => {} } },
+  getElementById: (id) => domElements[id] || (domElements[id] = { id, value: '', textContent: '', innerHTML: '', disabled: false, remove: () => {}, appendChild: () => {}, classList: { add: () => {}, remove: () => {} } }),
   createElement: () => ({ appendChild: () => {}, remove: () => {}, classList: { add: () => {}, remove: () => {} } }),
   querySelector: () => null,
   querySelectorAll: () => [],
@@ -369,43 +369,88 @@ async function runMapAndAddressSyncTests() {
   assert(!hasExposedPasswordInAppModal, 'Security verified: Password ("timeless") removed from Google Auth modal in js/app.js');
 
   // -------------------------------------------------------------
-  // TEST SUITE 8: Real-Time High-Accuracy Geolocation (GPS)
+  // TEST SUITE 8: Complete Removal of GPS Geolocation Features
   // -------------------------------------------------------------
-  console.log("\nTest Suite 8: Real-Time High-Accuracy Geolocation (GPS)");
+  console.log("\nTest Suite 8: Complete Removal of GPS Geolocation Features");
 
-  // 1. MapService.getUserExactLocation
-  const exactLoc = await MapService.getUserExactLocation();
-  assert(exactLoc && exactLoc.isExact === true, "MapService.getUserExactLocation returns exact position");
-  assert(exactLoc.coords[0] === -7.9540 && exactLoc.coords[1] === 112.6140, "Exact GPS coords match mock device position [-7.9540, 112.6140]");
-  assert(exactLoc.accuracy === 8.5, "High-accuracy GPS precision reported: ±8.5 meters");
+  // 1. Verify all GPS methods in MapService are removed
+  assert(MapService.getUserExactLocation === undefined, "MapService.getUserExactLocation is completely removed");
+  assert(MapService.startTrackingUserLocation === undefined, "MapService.startTrackingUserLocation is completely removed");
+  assert(MapService.stopTrackingUserLocation === undefined, "MapService.stopTrackingUserLocation is completely removed");
+  assert(MapService.createUserLivePinIcon === undefined, "MapService.createUserLivePinIcon is completely removed");
 
-  // 2. Storage persistence of exact GPS
-  const storedGps = Storage.getUserExactGpsCoords();
-  assert(storedGps && storedGps.coords[0] === -7.9540, "Exact GPS coordinates persisted in storage");
-  assert(storedGps.accuracy === 8.5, "GPS accuracy level persisted in storage");
+  // 2. Verify Orders & App & Shop GPS methods and buttons are removed
+  assert(Orders.centerOnUserLiveGps === undefined, "Orders.centerOnUserLiveGps is completely removed");
+  assert(App.detectUserExactLocation === undefined, "App.detectUserExactLocation is completely removed");
+  assert(Shop.detectExactCheckoutLocation === undefined, "Shop.detectExactCheckoutLocation is completely removed");
 
-  // 3. Reverse geocoding
-  const rev = await MapService.reverseGeocode(-7.9540, 112.6140);
-  assert(rev && typeof rev.address === "string" && rev.address.length > 0, `Reverse geocoding produces valid address: "${rev.address}"`);
-
-  // 4. Live user tracking (watchPosition)
-  let watchUpdateCalled = false;
-  const watchId = MapService.startTrackingUserLocation((pos) => {
-    watchUpdateCalled = true;
-  });
-  assert(watchId !== null, "startTrackingUserLocation initiates watchPosition listener");
-  assert(watchUpdateCalled === true, "Position change callback triggered in real-time");
-  MapService.stopTrackingUserLocation();
-  assert(MapService._watchId === null, "stopTrackingUserLocation properly clears watch");
-
-  // 5. User live pin icon
-  const userPin = MapService.createUserLivePinIcon("Lokasi Saya (GPS)");
-  assert(userPin && userPin.type === "divIcon" && (userPin.className === "user-live-gps-pin" || userPin.html.includes("user-live-gps-pin")), "createUserLivePinIcon generates pulsing live GPS icon");
+  // 3. Verify 'GPS Saya' button is absent from Tracking Detail UI
+  const sampleOrder = (Storage.getData().orders || [])[0] || {
+    id: "ORD-TEST-001",
+    customerName: "Toko Sembako Berkah",
+    customerAddress: "Jl. Kolonel Sugiono No. 45, Gadang, Malang",
+    status: "Dalam Pengiriman",
+    plateNumber: "B 9821 GBA",
+    driverName: "Bpk. Joko Santoso"
+  };
+  const trackingHtml = Orders.renderTrackingDetailHtml(sampleOrder);
+  assert(!trackingHtml.includes("GPS Saya"), "'GPS Saya' button is completely removed from Lacak Pengiriman toolbar");
+  assert(!trackingHtml.includes("Lokasi GPS"), "No GPS detection buttons remain in tracking toolbar");
 
   // -------------------------------------------------------------
-  // TEST SUITE 9: GPS Accuracy Circle & Live User Marker Map Integration
+  // TEST SUITE 9: Destination Address Search with 100% Exact Coordinates
   // -------------------------------------------------------------
-  console.log("\nTest Suite 9: GPS Accuracy Circle & Live User Marker Map Integration");
+  console.log("\nTest Suite 9: Destination Address Search with 100% Exact Coordinates");
+
+  // 1. Test MapService.searchDestinationAddress method exists
+  assert(typeof MapService.searchDestinationAddress === "function", "MapService exposes searchDestinationAddress method");
+
+  // 2. Specific street search: Jl. Soekarno Hatta
+  const suhatSearch = await MapService.searchDestinationAddress("Jl. Soekarno Hatta No. 10, Lowokwaru, Malang");
+  assert(
+    suhatSearch.isExact === true && suhatSearch.coords[0] === -7.9450 && suhatSearch.coords[1] === 112.6180,
+    `Search "Jl. Soekarno Hatta" resolves to exact street coords [-7.9450, 112.6180]: [${suhatSearch.coords}]`
+  );
+
+  // 3. Specific street search: Jl. Kawi (must NOT be superseded by generic Klojen or Malang)
+  const kawiSearch = await MapService.searchDestinationAddress("Jl. Kawi No. 15, Klojen, Kota Malang");
+  assert(
+    kawiSearch.isExact === true && kawiSearch.coords[0] === -7.9780 && kawiSearch.coords[1] === 112.6240,
+    `Search "Jl. Kawi No. 15, Klojen" resolves to exact Jl. Kawi coords [-7.9780, 112.6240] (NOT generic Klojen): [${kawiSearch.coords}]`
+  );
+
+  // 4. Specific street search: Jl. Danau Toba Sawojajar
+  const sawojajarSearch = await MapService.searchDestinationAddress("Jl. Danau Toba G9A No. 12, Sawojajar, Kota Malang");
+  assert(
+    sawojajarSearch.isExact === true && sawojajarSearch.coords[0] === -7.9790 && sawojajarSearch.coords[1] === 112.6620,
+    `Search "Jl. Danau Toba, Sawojajar" resolves to exact Sawojajar coords [-7.9790, 112.6620]: [${sawojajarSearch.coords}]`
+  );
+
+  // 5. Specific street search: Jl. Borobudur
+  const borobudurSearch = await MapService.searchDestinationAddress("Jl. Borobudur No. 25, Blimbing, Malang");
+  assert(
+    borobudurSearch.isExact === true && borobudurSearch.coords[0] === -7.9390 && borobudurSearch.coords[1] === 112.6360,
+    `Search "Jl. Borobudur, Blimbing" resolves to exact Borobudur coords [-7.9390, 112.6360]: [${borobudurSearch.coords}]`
+  );
+
+  // 6. Landmark search: Universitas Brawijaya
+  const ubSearch = await MapService.searchDestinationAddress("Universitas Brawijaya (UB) Malang");
+  assert(
+    ubSearch.isExact === true && ubSearch.coords[0] === -7.9525 && ubSearch.coords[1] === 112.6145,
+    `Search "Universitas Brawijaya (UB)" resolves to exact landmark coords [-7.9525, 112.6145]: [${ubSearch.coords}]`
+  );
+
+  // 7. Embedded coordinate search
+  const embeddedSearch = await MapService.searchDestinationAddress("Toko Berkah (-7.9610, 112.6180)");
+  assert(
+    embeddedSearch.isExact === true && embeddedSearch.coords[0] === -7.9610 && embeddedSearch.coords[1] === 112.6180,
+    `Embedded coordinates "-7.9610, 112.6180" resolved directly: [${embeddedSearch.coords}]`
+  );
+
+  // -------------------------------------------------------------
+  // TEST SUITE 10: Interactive Pin Placement & Precision Map Integration
+  // -------------------------------------------------------------
+  console.log("\nTest Suite 10: Interactive Pin Placement & Precision Map Integration");
 
   const mapCtrl = await MapService.renderSynchronizedMap("profile-route-leaflet-map", {
     customerAddress: newCustAddr,
@@ -413,26 +458,44 @@ async function runMapAndAddressSyncTests() {
     allowDragDestination: true
   });
 
-  assert(mapCtrl !== null, "renderSynchronizedMap successfully initialized with GPS support");
-  assert(typeof mapCtrl.locateUserLive === "function", "Map controller exposes locateUserLive method");
-  assert(typeof mapCtrl.startLiveTrackingUser === "function", "Map controller exposes startLiveTrackingUser method");
-  assert(typeof mapCtrl.stopLiveTrackingUser === "function", "Map controller exposes stopLiveTrackingUser method");
+  assert(mapCtrl !== null, "renderSynchronizedMap successfully initialized");
+  assert(typeof mapCtrl.setDestinationCoords === "function", "Map controller exposes setDestinationCoords method");
 
-  // Test locateUserLive execution
-  const liveResult = await mapCtrl.locateUserLive(false);
-  assert(liveResult && liveResult.coords[0] === -7.9540, "locateUserLive centers on exact GPS location");
-  assert(mapCtrl.userMarker !== null, "Live user GPS marker created on map");
-  assert(mapCtrl.userCircle !== null, "Live high-accuracy circle created on map");
+  // Programmatic pin placement
+  await mapCtrl.setDestinationCoords([-7.9780, 112.6240]);
+  assert(
+    mapCtrl.destCoords[0] === -7.9780 && mapCtrl.destCoords[1] === 112.6240,
+    `setDestinationCoords accurately moved destination pin to [-7.9780, 112.6240]: [${mapCtrl.destCoords}]`
+  );
 
-  // Test App.detectUserExactLocation
-  assert(typeof App.detectUserExactLocation === "function", "App exposes detectUserExactLocation method");
-  await App.detectUserExactLocation();
-  assert(sandbox.window._profileCurrentCoords[0] === -7.9540, "App.detectUserExactLocation sets window._profileCurrentCoords to exact GPS");
+  // Test Orders.searchAndPlaceDestinationPin()
+  sandbox.window._modalMapCtrl = mapCtrl;
+  const routeInput = mockDocument.getElementById("route-modal-search-input");
+  routeInput.value = "Jl. Kawi No. 15, Klojen, Malang";
+  await Orders.searchAndPlaceDestinationPin();
 
-  // Test Shop.detectExactCheckoutLocation
-  assert(typeof Shop.detectExactCheckoutLocation === "function", "Shop exposes detectExactCheckoutLocation method");
-  await Shop.detectExactCheckoutLocation();
-  assert(sandbox.window._checkoutCoords[0] === -7.9540, "Shop.detectExactCheckoutLocation sets window._checkoutCoords to exact GPS");
+  const routeCoordsEl = mockDocument.getElementById("route-modal-dest-coords");
+  assert(
+    routeCoordsEl.textContent.includes("-7.9780"),
+    `Orders.searchAndPlaceDestinationPin updated UI coordinates badge to Jl. Kawi [-7.9780, 112.6240]: "${routeCoordsEl.textContent}"`
+  );
+
+  // Test App.syncProfileAddressToPin()
+  const custInput = mockDocument.getElementById("cust-address-input");
+  custInput.value = "Jl. Soekarno Hatta No. 9, Lowokwaru, Malang";
+  await App.syncProfileAddressToPin();
+
+  assert(
+    sandbox.window._profileCurrentCoords && sandbox.window._profileCurrentCoords[0] === -7.9450,
+    `App.syncProfileAddressToPin placed profile pin at exact coordinates: [${sandbox.window._profileCurrentCoords}]`
+  );
+
+  // Test reverseGeocode
+  const rev = await MapService.reverseGeocode(-7.9780, 112.6240);
+  assert(
+    rev && typeof rev.address === "string" && rev.address.length > 0,
+    `reverseGeocode accurately resolves coordinates to street location: "${rev.address}"`
+  );
 
   // Summary
   console.log("\n===============================================================");

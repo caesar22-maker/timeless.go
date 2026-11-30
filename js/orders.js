@@ -158,7 +158,7 @@ const Orders = {
           const tPos = (syncResult.truckMarker && typeof syncResult.truckMarker.getLatLng === 'function')
             ? syncResult.truckMarker.getLatLng()
             : { lat: syncResult.originCoords[0], lng: syncResult.originCoords[1] };
-          coordsEl.textContent = `GPS: ${tPos.lat.toFixed(4)}, ${tPos.lng.toFixed(4)} • Jarak: ${syncResult.routeInfo.distanceKm} km (ETA ±${syncResult.routeInfo.durationMinutes} mnt)`;
+          coordsEl.textContent = `Koordinat: ${tPos.lat.toFixed(4)}, ${tPos.lng.toFixed(4)} • Jarak: ${syncResult.routeInfo.distanceKm} km (ETA ±${syncResult.routeInfo.durationMinutes} mnt)`;
         }
 
         // Update route bar destination label
@@ -196,25 +196,76 @@ const Orders = {
     }
   },
 
-  centerOnUserLiveGps: async function() {
-    if (this.currentMapCtrl && typeof this.currentMapCtrl.locateUserLive === 'function') {
-      const loc = await this.currentMapCtrl.locateUserLive(false);
-      if (loc && typeof App !== 'undefined' && App.showToast) {
-        App.showToast(`Lokasi GPS presisi terhubung (Akurasi: ±${Math.round(loc.accuracy || 10)}m)`, "success");
+  searchAndPlaceDestinationPin: async function() {
+    const input = document.getElementById("route-modal-search-input");
+    const query = input ? input.value.trim() : "";
+    if (!query) {
+      if (typeof App !== "undefined" && App.showToast) {
+        App.showToast("Silakan ketik alamat atau nama lokasi tujuan untuk dicari.", "warning");
       }
-    } else if (typeof MapService !== 'undefined' && MapService.getUserExactLocation) {
-      try {
-        const loc = await MapService.getUserExactLocation();
-        if (this.currentMap && typeof this.currentMap.setView === 'function') {
-          this.currentMap.setView(loc.coords, 16, { animate: true });
+      return;
+    }
+
+    const btn = document.getElementById("btn-search-dest-pin");
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-rose-200"></i> <span>Mencari...</span>`;
+    }
+
+    try {
+      if (typeof MapService === "undefined" || !MapService.resolveDestinationDetails) {
+        throw new Error("Layanan Peta belum siap.");
+      }
+
+      const destDetails = await MapService.resolveDestinationDetails(query);
+      const newCoords = [Number(Number(destDetails.coords[0]).toFixed(6)), Number(Number(destDetails.coords[1]).toFixed(6))];
+
+      // Update map controller with new exact coordinates
+      if (window._modalMapCtrl && typeof window._modalMapCtrl.setDestinationCoords === "function") {
+        await window._modalMapCtrl.setDestinationCoords(newCoords);
+      } else {
+        if (window._modalMapCtrl && window._modalMapCtrl.destMarker && typeof window._modalMapCtrl.destMarker.setLatLng === "function") {
+          window._modalMapCtrl.destMarker.setLatLng({ lat: newCoords[0], lng: newCoords[1] });
         }
-        if (typeof App !== 'undefined' && App.showToast) {
-          App.showToast(`Lokasi GPS presisi terhubung (Akurasi: ±${Math.round(loc.accuracy || 10)}m)`, "success");
+        const originCoords = (window._modalMapCtrl && window._modalMapCtrl.originCoords) || MapService.getStoreOrigin().coords;
+        const updatedRoute = await MapService.calculateRoute(originCoords, newCoords);
+        if (window._modalMapCtrl && window._modalMapCtrl.map && typeof window._modalMapCtrl.map.setView === "function") {
+          window._modalMapCtrl.map.setView(newCoords, 16, { animate: true });
         }
-      } catch (e) {
-        if (typeof App !== 'undefined' && App.showToast) {
-          App.showToast("Gagal membaca GPS perangkat: " + (e.message || "Izin tidak diberikan"), "warning");
-        }
+        const distEl = document.getElementById("route-modal-distance");
+        const etaEl = document.getElementById("route-modal-eta");
+        if (distEl) distEl.textContent = `${updatedRoute.distanceKm} km`;
+        if (etaEl) etaEl.textContent = `±${updatedRoute.durationMinutes} mnt`;
+      }
+
+      // Update text in UI
+      const coordsEl = document.getElementById("route-modal-dest-coords");
+      const addrEl = document.getElementById("route-modal-dest-address");
+      if (coordsEl) coordsEl.textContent = `${newCoords[0].toFixed(5)}, ${newCoords[1].toFixed(5)}`;
+      if (addrEl) addrEl.textContent = query;
+
+      // Update order destinationCoords if tracking modal was opened with order
+      const loggedCust = (typeof Storage !== "undefined" && Storage.getCustomerAccount) ? Storage.getCustomerAccount() : null;
+      if (loggedCust) {
+        loggedCust.coords = newCoords;
+        loggedCust.destinationCoords = newCoords;
+        loggedCust.address = query;
+        Storage.setCustomerAccount(loggedCust);
+        window._profileCurrentCoords = newCoords;
+      }
+
+      if (typeof App !== "undefined" && App.showToast) {
+        App.showToast(`Pin tujuan berhasil ditempatkan di [${newCoords[0].toFixed(5)}, ${newCoords[1].toFixed(5)}]`, "success");
+      }
+    } catch (err) {
+      console.warn("Gagal mencari alamat tujuan:", err);
+      if (typeof App !== "undefined" && App.showToast) {
+        App.showToast("Alamat tidak ditemukan: " + (err.message || "Periksa ejaan alamat"), "warning");
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-location-dot text-rose-300"></i> <span>Cari & Tempatkan Pin</span>`;
       }
     }
   },
@@ -327,12 +378,37 @@ const Orders = {
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center justify-between">
                     <span class="text-[10px] font-bold uppercase text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded">Pin 2: Tujuan (Destination)</span>
-                    <span class="text-[10px] font-mono text-slate-500" id="route-modal-dest-coords">GPS Otomatis</span>
+                    <span class="text-[10px] font-mono text-slate-500" id="route-modal-dest-coords">Koordinat Presisi</span>
                   </div>
                   <h5 class="text-xs font-bold text-slate-900 mt-1 truncate">${Util.escapeHtml(custName)}</h5>
-                  <p class="text-[11px] text-slate-600 line-clamp-2 mt-0.5">${Util.escapeHtml(custAddr)}</p>
+                  <p class="text-[11px] text-slate-600 line-clamp-2 mt-0.5" id="route-modal-dest-address">${Util.escapeHtml(custAddr)}</p>
                 </div>
               </div>
+            </div>
+
+            <!-- Destination Address Search & Pin Placement Bar -->
+            <div class="bg-white p-3 rounded-xl border border-slate-200 shadow-xs flex items-center gap-2">
+              <div class="relative flex-1">
+                <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                <input 
+                  type="text" 
+                  id="route-modal-search-input" 
+                  placeholder="Ketik alamat atau nama jalan tujuan untuk menempatkan pin presisi..." 
+                  value="${Util.escapeHtml(custAddr)}" 
+                  class="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-medium"
+                  onkeydown="if(event.key==='Enter'){event.preventDefault();Orders.searchAndPlaceDestinationPin();}"
+                />
+              </div>
+              <button 
+                type="button" 
+                onclick="Orders.searchAndPlaceDestinationPin()" 
+                id="btn-search-dest-pin"
+                class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition flex items-center gap-1.5 shadow-xs whitespace-nowrap cursor-pointer active:scale-95"
+                title="Cari alamat dan tempatkan pin merah secara akurat pada koordinat tujuan"
+              >
+                <i class="fa-solid fa-location-dot text-rose-300"></i>
+                <span>Cari & Tempatkan Pin</span>
+              </button>
             </div>
 
             <!-- Map View Container -->
@@ -349,9 +425,6 @@ const Orders = {
                 </button>
                 <button onclick="window._modalMapCtrl?.fitBounds()" class="px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 rounded-lg transition">
                   <i class="fa-solid fa-route"></i> Rute Penuh
-                </button>
-                <button onclick="window._modalMapCtrl?.locateUserLive(true)" class="px-2.5 py-1 text-xs font-bold text-sky-700 hover:bg-sky-50 rounded-lg transition border border-sky-300 bg-sky-50/60" title="Deteksi lokasi GPS presisi Anda dan hubungkan rute">
-                  <i class="fa-solid fa-crosshairs text-sky-600"></i> Lokasi GPS Saya
                 </button>
               </div>
 
@@ -732,13 +805,6 @@ const Orders = {
                 <i class="fa-solid fa-route text-blue-400"></i> Rute Penuh
               </button>
               <button 
-                onclick="Orders.centerOnUserLiveGps()" 
-                class="px-2.5 py-1.5 bg-sky-700 hover:bg-sky-600 text-white rounded-lg text-xs font-bold border border-sky-500 transition flex items-center gap-1 shadow-xs"
-                title="Pusatkan Peta ke Lokasi GPS Presisi Perangkat Saya"
-              >
-                <i class="fa-solid fa-location-crosshairs text-sky-200"></i> GPS Saya
-              </button>
-              <button 
                 onclick="Orders.openRouteMapModal(Orders.currentOrderTracked)" 
                 class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-xs transition flex items-center gap-1"
                 title="Buka Peta Navigasi Interaktif Dua Titik Tersinkronisasi"
@@ -767,7 +833,7 @@ const Orders = {
                 <span class="text-emerald-400 font-sans">${order.status}</span>
               </div>
               <p class="text-[10px] text-slate-300">Driver: <b>${Util.escapeHtml(order.driverName || 'Bpk. Joko Santoso')}</b></p>
-              <p class="text-[10px] text-slate-400 font-mono" id="map-telemetry-coords">GPS: ${storeCoordsStr} (${Util.escapeHtml(storeShortName)})</p>
+              <p class="text-[10px] text-slate-400 font-mono" id="map-telemetry-coords">Koordinat: ${storeCoordsStr} (${Util.escapeHtml(storeShortName)})</p>
             </div>
 
             <!-- Floating ETA Badge -->
