@@ -17,6 +17,7 @@ const DEFAULT_STORE_DATA = {
         "bannerSubtitle": "Koleksi lengkap kebutuhan sembako, makanan ringan, kebutuhan rumah tangga, ATK, kosmetik, dan keperluan harian.",
         "npwp": "01.234.567.8-012.000",
         "phone": "0812-3456-7890",
+        "coords": [-8.0415, 112.6315],
         "operationalHours": "Senin - Sabtu: 07.30 - 17.30 WIB",
         "email": "kontak@grosirberkahabadi.com"
     },

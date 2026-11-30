@@ -1295,7 +1295,7 @@ const App = {
     }
   },
 
-  saveCustomerProfile: function(event) {
+  saveCustomerProfile: async function(event) {
     event.preventDefault();
     const googleEmail = document.getElementById("cust-google-email")?.value.trim();
     const name = document.getElementById("cust-full-name")?.value.trim();
@@ -1307,16 +1307,37 @@ const App = {
       return;
     }
 
+    // Validasi kelengkapan alamat melalui MapService
+    if (typeof MapService !== "undefined" && MapService.validateAddress) {
+      const val = MapService.validateAddress(address);
+      if (!val.valid) {
+        this.showToast(val.message, "warning");
+        return;
+      }
+    }
+
     const currentAcc = Storage.getCustomerAccount() || {};
     const avatar = currentAcc.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=0284c7&color=fff&bold=true`;
+
+    // Selesaikan koordinat akurat untuk alamat pelanggan
+    let resolvedCoords = window._profileCurrentCoords;
+    if (!resolvedCoords || (currentAcc.address && currentAcc.address.trim() !== address.trim())) {
+      if (typeof MapService !== "undefined") {
+        resolvedCoords = await MapService.resolveDestinationCoords(address);
+      }
+    }
+    if (!resolvedCoords && currentAcc.coords) {
+      resolvedCoords = currentAcc.coords;
+    }
 
     const accountObj = {
       googleEmail,
       name,
       phone: phone || "0812-0000-0000",
       address,
+      coords: resolvedCoords,
+      destinationCoords: resolvedCoords,
       avatar,
-      destinationCoords: window._profileCurrentCoords || currentAcc.destinationCoords || null,
       updatedAt: new Date().toISOString()
     };
 
@@ -1327,9 +1348,36 @@ const App = {
       this.showToast(`Gagal: Perangkat ini dibatasi untuk 1 akun pembeli. Saat ini aktif akun "${activeEmail}". Harap logout akun lama terlebih dahulu!`, "error", 6000);
       return;
     }
+
+    // Sinkronisasi otomatis alamat & pin ke seluruh pesanan aktif pembeli ini di database
+    const storeData = Storage.getData();
+    let ordersUpdated = false;
+    if (storeData.orders && Array.isArray(storeData.orders)) {
+      storeData.orders.forEach(ord => {
+        const isCustomerOrder = (ord.customerGoogleEmail && ord.customerGoogleEmail.toLowerCase() === googleEmail.toLowerCase()) ||
+          (ord.customerName && ord.customerName.toLowerCase().includes(name.toLowerCase())) ||
+          (ord.customerPhone && phone && ord.customerPhone === phone);
+        if (isCustomerOrder) {
+          ord.customerAddress = address;
+          if (resolvedCoords) {
+            ord.destinationCoords = resolvedCoords;
+          }
+          ordersUpdated = true;
+        }
+      });
+      if (ordersUpdated) {
+        Storage.saveData(storeData);
+      }
+    }
+
     this.closeModal('customer-profile-modal');
-    this.showToast(`Akun Pembeli "${name}" (${googleEmail}) berhasil disimpan!`, "success");
+    this.showToast(`Akun Pembeli "${name}" (${googleEmail}) & titik lokasi peta berhasil diperbarui!`, "success");
     this.updateHeaderUI();
+
+    // Re-render simulator pelacakan pesanan atau panel rute yang sedang aktif
+    if (typeof Orders !== "undefined" && Orders.renderTrackingPanel) {
+      Orders.renderTrackingPanel();
+    }
 
     if (window._pendingCustomerCallback && typeof window._pendingCustomerCallback === 'function') {
       const cb = window._pendingCustomerCallback;
@@ -1613,18 +1661,35 @@ const App = {
     }
   },
 
-  saveStoreSettings: function(event) {
+  saveStoreSettings: async function(event) {
     event.preventDefault();
     const data = Storage.getData();
     if (!data.profile) data.profile = {};
 
-    data.profile.name = document.getElementById("setting-store-name").value.trim();
+    const newName = document.getElementById("setting-store-name").value.trim();
+    const newAddress = document.getElementById("setting-store-address").value.trim();
+    const newPhone = document.getElementById("setting-store-phone").value.trim();
+
+    data.profile.name = newName;
     data.profile.logoText = document.getElementById("setting-logo-text").value.trim();
     data.profile.tagline = document.getElementById("setting-store-tagline").value.trim();
-    data.profile.phone = document.getElementById("setting-store-phone").value.trim();
+    data.profile.phone = newPhone;
     data.profile.email = document.getElementById("setting-store-email").value.trim();
-    data.profile.address = document.getElementById("setting-store-address").value.trim();
+    data.profile.address = newAddress;
     data.profile.logoUrl = document.getElementById("setting-logo-url").value.trim();
+
+    // Selesaikan koordinat baru toko asal jika alamat toko diubah
+    if (newAddress && typeof MapService !== "undefined") {
+      try {
+        const storeCoords = await MapService.resolveDestinationCoords(newAddress);
+        if (storeCoords) {
+          data.profile.coords = storeCoords;
+          MapService.updateStoreOrigin(newAddress, storeCoords, newName, newPhone);
+        }
+      } catch (err) {
+        console.warn("Geocoding store address error:", err);
+      }
+    }
 
     // Simpan Konfigurasi Supabase
     const supaUrlEl = document.getElementById("setting-supabase-url");
@@ -1637,9 +1702,14 @@ const App = {
 
     Storage.saveData(data);
     this.closeModal("store-settings-modal");
-    this.showToast("Profil, branding toko, dan konfigurasi database berhasil diperbarui!", "success");
+    this.showToast("Profil, alamat toko, dan titik peta origin berhasil diperbarui & disimpan!", "success");
     this.updateHeaderUI();
     this.switchTab(this.currentTab);
+
+    // Re-render simulator pelacakan pesanan atau panel rute yang sedang aktif
+    if (typeof Orders !== "undefined" && Orders.renderTrackingPanel) {
+      Orders.renderTrackingPanel();
+    }
   },
 
   // IMAGE PREVIEW LIGHTBOX

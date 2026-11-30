@@ -108,12 +108,31 @@ const Orders = {
     else if (order.status === "Siap Dikirim") progressPercent = 55;
     else if (order.status === "Dalam Pengiriman" && progressPercent < 60) progressPercent = 75;
 
+    // Sinkronisasi alamat pesanan dengan profil akun pelanggan aktif jika ada
+    const activeCustomer = (typeof Storage !== 'undefined' && Storage.getCustomerAccount) ? Storage.getCustomerAccount() : null;
+    let customerAddress = order.customerAddress;
+    let destinationCoords = order.destinationCoords || null;
+    let customerName = order.customerName;
+    let customerPhone = order.customerPhone;
+
+    if (activeCustomer && activeCustomer.address) {
+      const isOwner = (order.customerGoogleEmail && order.customerGoogleEmail.toLowerCase() === activeCustomer.googleEmail.toLowerCase()) ||
+        (order.customerPhone && activeCustomer.phone && order.customerPhone === activeCustomer.phone) ||
+        (order.customerName && activeCustomer.name && order.customerName.toLowerCase().includes(activeCustomer.name.toLowerCase()));
+      if (isOwner) {
+        customerAddress = activeCustomer.address;
+        if (activeCustomer.coords || activeCustomer.destinationCoords) {
+          destinationCoords = activeCustomer.coords || activeCustomer.destinationCoords;
+        }
+      }
+    }
+
     try {
       const syncResult = await MapService.renderSynchronizedMap(mapElementId, {
-        customerAddress: order.customerAddress,
-        customerName: order.customerName,
-        customerPhone: order.customerPhone,
-        destinationCoords: order.destinationCoords || null,
+        customerAddress: customerAddress,
+        customerName: customerName,
+        customerPhone: customerPhone,
+        destinationCoords: destinationCoords,
         progressPercent: progressPercent,
         plateNumber: order.plateNumber || "B 9821 GBA",
         driverName: order.driverName || "Bpk. Joko Santoso",
@@ -194,18 +213,39 @@ const Orders = {
   // DEDICATED ROUTE & NAVIGATION MAP MODAL
   // ==========================================
   openRouteMapModal: async function(orderOrCust = null) {
+    const loggedCust = (typeof Storage !== "undefined" && Storage.getCustomerAccount) ? Storage.getCustomerAccount() : null;
     let order = orderOrCust;
     if (typeof orderOrCust === 'string') {
       const data = Storage.getData();
       order = (data.orders || []).find(o => o.id === orderOrCust);
     }
     if (!order) {
-      const data = Storage.getData();
-      order = (data.orders && data.orders[0]) || {
-        customerName: "Toko Sembako Berkah (Ibu Fatimah)",
-        customerAddress: "Jl. Kolonel Sugiono No. 45 RT 03/RW 04, Gadang, Sukun, Kota Malang, Jawa Timur 65149"
-      };
+      if (loggedCust && loggedCust.address) {
+        order = {
+          customerName: loggedCust.name || "Akun Pelanggan",
+          customerAddress: loggedCust.address,
+          customerPhone: loggedCust.phone || "",
+          destinationCoords: loggedCust.coords || loggedCust.destinationCoords || null
+        };
+      } else {
+        const data = Storage.getData();
+        order = (data.orders && data.orders[0]) || {
+          customerName: "Toko Sembako Berkah (Ibu Fatimah)",
+          customerAddress: "Jl. Kolonel Sugiono No. 45 RT 03/RW 04, Gadang, Sukun, Kota Malang, Jawa Timur 65149",
+          destinationCoords: [-7.9948, 112.6325]
+        };
+      }
+    } else if (!order.customerAddress && loggedCust && loggedCust.address) {
+      order.customerAddress = loggedCust.address;
+      order.destinationCoords = order.destinationCoords || loggedCust.coords || loggedCust.destinationCoords || null;
     }
+
+    const store = (typeof MapService !== 'undefined') ? MapService.getStoreOrigin() : {
+      name: "TIMELESS.GO X ABADI GROSIR",
+      address: "Jl. Raya Kendalpayak No.1A, Segaran, Kendalpayak, Kec. Pakisaji, Kab. Malang",
+      coords: [-8.0415, 112.6315]
+    };
+    const storeOriginCoordsStr = `${store.coords[0].toFixed(4)}, ${store.coords[1].toFixed(4)}`;
 
     const modalId = "route-map-modal";
     const custName = order.customerName || order.name || "Toko Pelanggan";
@@ -226,7 +266,7 @@ const Orders = {
                   Integrasi Peta: Rute Toko Asal & Pelanggan Tujuan
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500 text-white uppercase tracking-wider">Tersinkronisasi</span>
                 </h3>
-                <p class="text-xs text-slate-400">Sinkronisasi titik asal resmi Kendalpayak Malang & titik alamat pengiriman pelanggan.</p>
+                <p class="text-xs text-slate-400">Sinkronisasi titik asal resmi ${Util.escapeHtml(store.name)} & titik alamat pengiriman pelanggan.</p>
               </div>
             </div>
             <button onclick="App.closeModal('${modalId}')" class="text-white/80 hover:text-white text-xl">
@@ -246,10 +286,10 @@ const Orders = {
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center justify-between">
                     <span class="text-[10px] font-bold uppercase text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">Pin 1: Asal (Origin)</span>
-                    <span class="text-[10px] font-mono text-slate-500">-8.0415, 112.6315</span>
+                    <span class="text-[10px] font-mono text-slate-500">${storeOriginCoordsStr}</span>
                   </div>
-                  <h5 class="text-xs font-bold text-slate-900 mt-1">Gudang Pusat Grosir Berkah Abadi</h5>
-                  <p class="text-[11px] text-slate-600 line-clamp-2 mt-0.5">Jl. Raya Kendalpayak No.1A, Segaran, Kendalpayak, Kec. Pakisaji, Kab. Malang</p>
+                  <h5 class="text-xs font-bold text-slate-900 mt-1 truncate">${Util.escapeHtml(store.name)}</h5>
+                  <p class="text-[11px] text-slate-600 line-clamp-2 mt-0.5">${Util.escapeHtml(store.address)}</p>
                 </div>
               </div>
 
@@ -326,6 +366,14 @@ const Orders = {
           if (distEl) distEl.textContent = `${info.distanceKm} km`;
           if (etaEl) etaEl.textContent = `±${info.durationMinutes} mnt`;
           if (coordsEl) coordsEl.textContent = `${info.coords[0].toFixed(4)}, ${info.coords[1].toFixed(4)}`;
+
+          // Sinkronisasi otomatis ke profil pelanggan jika membuka petanya sendiri
+          if (loggedCust && (loggedCust.address === custAddr || !orderOrCust)) {
+            loggedCust.coords = info.coords;
+            loggedCust.destinationCoords = info.coords;
+            Storage.setCustomerAccount(loggedCust);
+            window._profileCurrentCoords = info.coords;
+          }
         }
       });
 
@@ -484,6 +532,13 @@ const Orders = {
   },
 
   renderTrackingDetailHtml: function(order, context = 'panel') {
+    const storeOrigin = (typeof MapService !== 'undefined') ? MapService.getStoreOrigin() : {
+      name: "TIMELESS.GO X ABADI GROSIR",
+      coords: [-8.0415, 112.6315]
+    };
+    const storeShortName = (storeOrigin.name || "Toko").split('(')[0].trim();
+    const storeCoordsStr = `${storeOrigin.coords[0].toFixed(4)}, ${storeOrigin.coords[1].toFixed(4)}`;
+
     const stageInfo = this.getStageInfo(order.status);
     const currentStep = stageInfo.step;
     const progressPercent = order.progressPercent || (currentStep === 1 ? 15 : currentStep === 2 ? 35 : currentStep === 3 ? 60 : currentStep === 4 ? 85 : 100);
@@ -676,7 +731,7 @@ const Orders = {
                 <span class="text-emerald-400 font-sans">${order.status}</span>
               </div>
               <p class="text-[10px] text-slate-300">Driver: <b>${Util.escapeHtml(order.driverName || 'Bpk. Joko Santoso')}</b></p>
-              <p class="text-[10px] text-slate-400 font-mono" id="map-telemetry-coords">GPS: -8.0415, 112.6315 (Gudang Kendalpayak Malang)</p>
+              <p class="text-[10px] text-slate-400 font-mono" id="map-telemetry-coords">GPS: ${storeCoordsStr} (${Util.escapeHtml(storeShortName)})</p>
             </div>
 
             <!-- Floating ETA Badge -->
@@ -693,7 +748,7 @@ const Orders = {
                 <div class="h-full bg-gradient-to-r from-blue-500 via-amber-400 to-emerald-400 rounded-full transition-all duration-700" style="width: ${progressPercent}%;"></div>
               </div>
               <div class="flex justify-between items-center text-[11px] font-bold text-slate-400 mt-2">
-                <span class="flex items-center gap-1 text-blue-300"><i class="fa-solid fa-warehouse"></i> Gudang Kendalpayak (-8.0415, 112.6315)</span>
+                <span class="flex items-center gap-1 text-blue-300"><i class="fa-solid fa-warehouse"></i> ${Util.escapeHtml(storeShortName)} (${storeCoordsStr})</span>
                 <span class="flex items-center gap-1 ${progressPercent >= 50 ? 'text-amber-300' : 'text-slate-500'}"><i class="fa-solid fa-road"></i> Progres: ${progressPercent}%</span>
                 <span class="flex items-center gap-1 ${progressPercent >= 100 ? 'text-emerald-300 font-black' : 'text-slate-400'}" id="map-route-dest-label"><i class="fa-solid fa-store"></i> ${Util.escapeHtml(order.customerName.split('(')[0].trim())} (Tujuan)</span>
               </div>

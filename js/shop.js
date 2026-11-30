@@ -902,6 +902,13 @@ const Shop = {
 
     const cust = Storage.getCustomerAccount();
     const totalAmount = this.getCartTotal();
+    const store = (typeof MapService !== 'undefined') ? MapService.getStoreOrigin() : {
+      name: "TIMELESS.GO X ABADI GROSIR",
+      address: "Jl. Raya Kendalpayak No.1A, Segaran, Kendalpayak, Kec. Pakisaji, Kab. Malang",
+      coords: [-8.0415, 112.6315]
+    };
+    const storeShortName = (store.name || "Toko").split('(')[0].trim();
+    const storeCoordsStr = `${store.coords[0].toFixed(4)}, ${store.coords[1].toFixed(4)}`;
 
     const checkoutModalHtml = `
       <div class="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop" id="shop-checkout-modal">
@@ -972,14 +979,14 @@ const Shop = {
             <div class="bg-gradient-to-r from-slate-900 to-slate-800 p-3.5 rounded-xl border border-slate-700 text-white shadow-xs space-y-2">
               <div class="flex items-center justify-between text-xs">
                 <span class="font-bold flex items-center gap-1.5 text-blue-300">
-                  <i class="fa-solid fa-route text-amber-400"></i> Rute Pengiriman dari Toko (Kendalpayak)
+                  <i class="fa-solid fa-route text-amber-400"></i> Rute Pengiriman dari Toko (${Util.escapeHtml(storeShortName)})
                 </span>
                 <button type="button" onclick="Shop.previewCheckoutRouteMap()" class="px-2.5 py-1 text-[11px] font-bold bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition flex items-center gap-1 shadow-xs">
                   <i class="fa-solid fa-map-location-dot"></i> Buka Peta Rute 2 Pin
                 </button>
               </div>
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] text-slate-300 bg-slate-950/70 px-3 py-2 rounded-lg font-mono">
-                <span class="flex items-center gap-1"><i class="fa-solid fa-warehouse text-blue-400"></i> Asal: Kendalpayak Malang (-8.0415, 112.6315)</span>
+                <span class="flex items-center gap-1"><i class="fa-solid fa-warehouse text-blue-400"></i> Asal: ${Util.escapeHtml(storeShortName)} (${storeCoordsStr})</span>
                 <span class="text-emerald-400 font-bold">Sinkronisasi Rute Aktif</span>
               </div>
             </div>
@@ -1054,8 +1061,13 @@ const Shop = {
     const name = document.getElementById("order-cust-name")?.value || "Pelanggan";
     const address = document.getElementById("order-cust-address")?.value || "";
     const phone = document.getElementById("order-cust-phone")?.value || "";
+    const cust = (typeof Storage !== "undefined" && Storage.getCustomerAccount) ? Storage.getCustomerAccount() : {};
+    let coords = null;
+    if (cust && cust.address && cust.address.trim() === address.trim() && (cust.coords || cust.destinationCoords)) {
+      coords = cust.coords || cust.destinationCoords;
+    }
     if (typeof Orders !== "undefined" && Orders.openRouteMapModal) {
-      Orders.openRouteMapModal({ customerName: name, customerAddress: address, customerPhone: phone });
+      Orders.openRouteMapModal({ customerName: name, customerAddress: address, customerPhone: phone, destinationCoords: coords });
     }
   },
 
@@ -1091,7 +1103,10 @@ const Shop = {
     const notes = document.getElementById("order-notes").value.trim();
 
     // Selesaikan koordinat tujuan pengiriman secara akurat untuk rute peta
-    let destinationCoords = cust.coords || cust.destinationCoords || null;
+    let destinationCoords = null;
+    if (cust && cust.address && cust.address.trim() === customerAddress.trim() && (cust.coords || cust.destinationCoords)) {
+      destinationCoords = cust.coords || cust.destinationCoords;
+    }
     if (!destinationCoords && typeof MapService !== "undefined") {
       destinationCoords = await MapService.resolveDestinationCoords(customerAddress);
     }

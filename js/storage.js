@@ -1123,11 +1123,14 @@ const Storage = {
       }
 
       const existingCust = this.getCustomerAccount() || {};
+      const custCoords = existingCust.coords || existingCust.destinationCoords || null;
       this.setCustomerAccount({
         googleEmail: email,
         name: name,
         phone: existingCust.phone || user.phone || "0812-0000-0000",
         address: existingCust.address || "Jl. Raya Kendalpayak No.1A, Segaran, Kendalpayak, Kec. Pakisaji, Kabupaten Malang, Jawa Timur 65162",
+        coords: custCoords,
+        destinationCoords: custCoords,
         avatar: avatar,
         connectedAt: new Date().toISOString()
       });
@@ -1318,12 +1321,18 @@ const Storage = {
 
             if (!parsed.wmsLogs || !Array.isArray(parsed.wmsLogs)) parsed.wmsLogs = JSON.parse(JSON.stringify(DEFAULT_STORE_DATA.wmsLogs || []));
             if (!parsed.documents || !Array.isArray(parsed.documents) || parsed.documents.length < 3) parsed.documents = JSON.parse(JSON.stringify(DEFAULT_STORE_DATA.documents || []));
-            if (!parsed.orders || !Array.isArray(parsed.orders) || parsed.orders.length < 3 || !parsed.orders[0].destinationCoords) parsed.orders = JSON.parse(JSON.stringify(DEFAULT_STORE_DATA.orders || []));
+            if (!parsed.orders || !Array.isArray(parsed.orders) || parsed.orders.length === 0) parsed.orders = JSON.parse(JSON.stringify(DEFAULT_STORE_DATA.orders || []));
             if (!parsed.inventoryTools || parsed.inventoryTools.length < 50 || !parsed.inventoryTools.some(t => t.status === 'Currently In Use')) {
               parsed.inventoryTools = JSON.parse(JSON.stringify(DEFAULT_STORE_DATA.inventoryTools || []));
             }
-            if (!parsed.profile || parsed.profile.name !== 'TIMELESS.GO X ABADI GROSIR' || !parsed.profile.logoUrl || parsed.profile.logoUrl.includes('unsplash.com')) {
+            if (!parsed.profile) {
               parsed.profile = JSON.parse(JSON.stringify(DEFAULT_STORE_DATA.profile || {}));
+            } else {
+              if (!parsed.profile.name) parsed.profile.name = DEFAULT_STORE_DATA.profile.name;
+              if (!parsed.profile.address) parsed.profile.address = DEFAULT_STORE_DATA.profile.address;
+              if (!parsed.profile.coords || !Array.isArray(parsed.profile.coords) || parsed.profile.coords.length !== 2) {
+                parsed.profile.coords = (DEFAULT_STORE_DATA.profile && DEFAULT_STORE_DATA.profile.coords) || [-8.0415, 112.6315];
+              }
             }
 
             if (!parsed.adminNotifications || !Array.isArray(parsed.adminNotifications)) parsed.adminNotifications = [];

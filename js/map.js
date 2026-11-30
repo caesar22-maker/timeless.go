@@ -36,6 +36,7 @@ const MapService = {
     "bumiayu": [-8.0180, 112.6345],
     "lowokwaru": [-7.9450, 112.6180],
     "soekarno hatta": [-7.9450, 112.6180],
+    "suhat": [-7.9450, 112.6180],
     "blimbing": [-7.9420, 112.6450],
     "kedungkandang": [-8.0050, 112.6550],
     "kepanjen": [-8.1320, 112.5720],
@@ -47,7 +48,20 @@ const MapService = {
     "bululawang": [-8.0750, 112.6520],
     "turen": [-8.1720, 112.7000],
     "dampit": [-8.2120, 112.7530],
-    "daan mogot": [-6.1555, 106.7850], // Legacy demo compatibility
+    "ijen": [-7.9735, 112.6225],
+    "veteran": [-7.9540, 112.6140],
+    "dinoyo": [-7.9480, 112.6070],
+    "dau": [-7.9350, 112.5750],
+    "karangploso": [-7.8980, 112.5980],
+    "pakis": [-7.9620, 112.7100],
+    "tumpang": [-7.9950, 112.7650],
+    "gondanglegi": [-8.1750, 112.6350],
+    "sumberpucung": [-8.1580, 112.4820],
+    "malang": [-7.9825, 112.6308],
+    "kota malang": [-7.9825, 112.6308],
+    "kabupaten malang": [-8.0415, 112.6315],
+    // Kota-Kota Lain & Kompatibilitas Akun Terdaftar
+    "daan mogot": [-6.1555, 106.7850],
     "pasar anyar": [-6.1783, 106.6319],
     "tangerang": [-6.1783, 106.6319],
     "jakarta": [-6.1754, 106.8272],
@@ -56,7 +70,12 @@ const MapService = {
     "surabaya": [-7.2575, 112.7521],
     "sidoarjo": [-7.4478, 112.7183],
     "pasuruan": [-7.6450, 112.9070],
-    "probolinggo": [-7.7540, 113.2160]
+    "probolinggo": [-7.7540, 113.2160],
+    "bandung": [-6.9175, 107.6191],
+    "semarang": [-6.9667, 110.4167],
+    "yogyakarta": [-7.7956, 110.3695],
+    "jogja": [-7.7956, 110.3695],
+    "solo": [-7.5667, 110.8167]
   },
 
   // Cache geocoding dinamis
@@ -64,6 +83,7 @@ const MapService = {
 
   /**
    * Mendapatkan Titik Asal Resmi Toko (Store Origin)
+   * Mengambil data toko yang dikonfigurasi di store settings/database
    */
   getStoreOrigin: function() {
     try {
@@ -71,11 +91,17 @@ const MapService = {
         const storeData = Storage.getData();
         if (storeData && storeData.profile) {
           const prof = storeData.profile;
+          let coords = prof.coords;
+          if (!Array.isArray(coords) || coords.length !== 2 || isNaN(coords[0]) || isNaN(coords[1])) {
+            coords = this.STORE_ORIGIN.coords;
+          }
           return {
             name: prof.name || this.STORE_ORIGIN.name,
             address: prof.address || this.STORE_ORIGIN.address,
-            coords: this.STORE_ORIGIN.coords,
-            phone: prof.phone || this.STORE_ORIGIN.phone
+            coords: [Number(coords[0]), Number(coords[1])],
+            phone: prof.phone || this.STORE_ORIGIN.phone,
+            city: prof.city || this.STORE_ORIGIN.city,
+            province: prof.province || this.STORE_ORIGIN.province
           };
         }
       }
@@ -84,53 +110,156 @@ const MapService = {
   },
 
   /**
-   * Geocoding Alamat Pengiriman Pelanggan menjadi Koordinat [lat, lng]
-   * Berurutan: Parsing Explicit Coords -> Local Dictionary -> Cache -> OpenStreetMap Nominatim -> Fallback
+   * Memperbarui Titik Asal Resmi Toko (Store Origin) secara Dinamis
    */
-  resolveDestinationCoords: async function(addressStr, explicitCoords = null) {
-    // 1. Jika koordinat sudah diberikan secara eksplisit
+  updateStoreOrigin: function(newAddress, newCoords = null, newName = null, newPhone = null) {
+    if (newName) this.STORE_ORIGIN.name = newName;
+    if (newPhone) this.STORE_ORIGIN.phone = newPhone;
+    if (newAddress) this.STORE_ORIGIN.address = newAddress;
+    if (Array.isArray(newCoords) && newCoords.length === 2 && !isNaN(newCoords[0]) && !isNaN(newCoords[1])) {
+      this.STORE_ORIGIN.coords = [Number(newCoords[0]), Number(newCoords[1])];
+    }
+    return this.getStoreOrigin();
+  },
+
+  /**
+   * Validasi Kelengkapan Alamat Pengiriman
+   */
+  validateAddress: function(addressStr) {
+    if (!addressStr || typeof addressStr !== "string" || addressStr.trim().length === 0) {
+      return {
+        valid: false,
+        code: "EMPTY_ADDRESS",
+        message: "Alamat pengiriman wajib diisi lengkap untuk kalkulasi rute armada."
+      };
+    }
+    const clean = addressStr.trim();
+    if (clean.length < 5) {
+      return {
+        valid: false,
+        code: "ADDRESS_TOO_SHORT",
+        message: "Alamat pengiriman terlalu singkat. Mohon tuliskan nama jalan, nomor, kelurahan, atau kota tujuan."
+      };
+    }
+    return {
+      valid: true,
+      code: "VALID",
+      message: "Alamat valid dan siap disinkronisasikan ke peta rute."
+    };
+  },
+
+  /**
+   * Menyelesaikan Rincian Koordinat & Metadata Lokasi Tujuan
+   * Prioritas: Explicit Coords -> Logged-In Customer Profile -> Embedded Coords -> Cache -> Local Dictionary -> Nominatim -> Area Fallback
+   */
+  resolveDestinationDetails: async function(addressStr, explicitCoords = null) {
+    // 1. Koordinat eksplisit disematkan
     if (Array.isArray(explicitCoords) && explicitCoords.length === 2 && !isNaN(explicitCoords[0]) && !isNaN(explicitCoords[1])) {
-      return [Number(explicitCoords[0]), Number(explicitCoords[1])];
+      const lat = Number(explicitCoords[0]);
+      const lng = Number(explicitCoords[1]);
+      return {
+        coords: [lat, lng],
+        status: "EXPLICIT",
+        source: "Koordinat eksplisit disematkan",
+        isExact: true,
+        confidence: "HIGH",
+        message: "Menggunakan koordinat penanda yang telah ditentukan."
+      };
     }
 
-    if (!addressStr || typeof addressStr !== "string") {
-      // Default: Gadang - Sukun Malang (titik rute terdekat ke toko)
-      return [-8.0050, 112.6320];
+    const cleanStr = (typeof addressStr === "string") ? addressStr.trim() : "";
+
+    // 2. Sinkronisasi dengan Akun Pelanggan yang Sedang Login
+    try {
+      if (typeof Storage !== "undefined" && Storage.getCustomerAccount) {
+        const custAcc = Storage.getCustomerAccount();
+        if (custAcc && (custAcc.coords || custAcc.destinationCoords)) {
+          const custCoords = custAcc.coords || custAcc.destinationCoords;
+          const custAddr = (custAcc.address || "").trim().toLowerCase();
+          const targetAddr = cleanStr.toLowerCase();
+          // Jika alamat persis sama atau cleanStr kosong / merujuk ke profil akun pembeli
+          if (!cleanStr || custAddr === targetAddr || custAddr.includes(targetAddr) || targetAddr.includes(custAddr)) {
+            if (Array.isArray(custCoords) && custCoords.length === 2 && !isNaN(custCoords[0]) && !isNaN(custCoords[1])) {
+              return {
+                coords: [Number(custCoords[0]), Number(custCoords[1])],
+                status: "CUSTOMER_PROFILE",
+                source: "Akun Profil Pelanggan Aktif",
+                isExact: true,
+                confidence: "HIGH",
+                message: `Titik peta disinkronkan dengan akun pembeli aktif: ${custAcc.name || custAcc.googleEmail}`
+              };
+            }
+          }
+        }
+      }
+    } catch (e) {}
+
+    // 3. Cek apakah alamat kosong
+    if (!cleanStr) {
+      const defaultDest = [-8.0050, 112.6320]; // Gadang - Sukun Malang
+      return {
+        coords: defaultDest,
+        status: "INVALID_ADDRESS",
+        source: "Titik Default (Alamat Kosong)",
+        isExact: false,
+        confidence: "ESTIMATED",
+        message: "Alamat belum diisi. Menampilkan area Malang Raya terdekat dari toko."
+      };
     }
 
-    const cleanStr = addressStr.trim();
-
-    // 2. Cek apakah ada format angka koordinat di dalam string alamat (misal "-8.0123, 112.6456")
+    // 4. Cek apakah string mengandung format koordinat GPS (contoh: "-8.0123, 112.6456")
     const coordRegex = /(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/;
     const match = cleanStr.match(coordRegex);
     if (match) {
       const lat = parseFloat(match[1]);
       const lng = parseFloat(match[2]);
       if (lat >= -11 && lat <= 6 && lng >= 95 && lng <= 141) {
-        return [lat, lng];
+        const resolved = [lat, lng];
+        this._geocodeCache[cleanStr] = resolved;
+        return {
+          coords: resolved,
+          status: "EMBEDDED_COORDS",
+          source: "Koordinat GPS Teks Alamat",
+          isExact: true,
+          confidence: "HIGH",
+          message: "Koordinat GPS berhasil dibaca langsung dari teks alamat."
+        };
       }
     }
 
-    // 3. Cek memori cache
+    // 5. Cek memori cache geocoding
     if (this._geocodeCache[cleanStr]) {
-      return this._geocodeCache[cleanStr];
+      return {
+        coords: this._geocodeCache[cleanStr],
+        status: "CACHE",
+        source: "Cache Geocoding Sistem",
+        isExact: true,
+        confidence: "HIGH",
+        message: "Koordinat diambil dari memori cache pengiriman."
+      };
     }
 
     const lower = cleanStr.toLowerCase();
 
-    // 4. Cek Kamus Lokal Cepat (Matching Kata Kunci, prioritas kata kunci terpanjang/spesifik)
+    // 6. Cek Kamus Lokal Cepat (Matching Kata Kunci, prioritas kata kunci terpanjang)
     const sortedEntries = Object.entries(this.KNOWN_LOCATIONS).sort((a, b) => b[0].length - a[0].length);
     for (const [key, coords] of sortedEntries) {
       if (lower.includes(key)) {
         this._geocodeCache[cleanStr] = coords;
-        return coords;
+        return {
+          coords: coords,
+          status: "LOCAL_DICTIONARY",
+          source: `Kamus Wilayah Terverifikasi (${key})`,
+          isExact: true,
+          confidence: "HIGH",
+          message: `Lokasi teridentifikasi dalam zona distribusi ${key}.`
+        };
       }
     }
 
-    // 5. Query Asinkron ke OpenStreetMap Nominatim (jika browser online)
+    // 7. Query Asinkron ke OpenStreetMap Nominatim (jika browser online)
     if (typeof window !== "undefined" && window.navigator && window.navigator.onLine) {
       try {
-        // Optimasi query: buang nomor RT/RW dan patokan dalam kurung agar Nominatim lebih akurat
         const simplified = cleanStr
           .replace(/\(.*?\)/g, "")
           .replace(/rt\s*\d+\s*\/?\s*rw\s*\d+/gi, "")
@@ -154,7 +283,14 @@ const MapService = {
           if (list && list.length > 0 && list[0].lat && list[0].lon) {
             const resolved = [parseFloat(list[0].lat), parseFloat(list[0].lon)];
             this._geocodeCache[cleanStr] = resolved;
-            return resolved;
+            return {
+              coords: resolved,
+              status: "NOMINATIM",
+              source: "OpenStreetMap Nominatim Geocoder",
+              isExact: true,
+              confidence: "HIGH",
+              message: "Alamat berhasil diverifikasi via OpenStreetMap."
+            };
           }
         }
       } catch (netErr) {
@@ -162,19 +298,33 @@ const MapService = {
       }
     }
 
-    // 6. Fallback Cerdas: Posisi area Malang Raya dengan sedikit variasi deterministik
-    // sehingga setiap alamat baru tidak bertumpuk di titik yang sama persis
+    // 8. Fallback Cerdas: Posisi area Malang Raya dengan variasi deterministik
     let hash = 0;
     for (let i = 0; i < lower.length; i++) {
       hash = (hash << 5) - hash + lower.charCodeAt(i);
       hash |= 0;
     }
-    const offsetLat = ((Math.abs(hash) % 100) / 100) * 0.05 - 0.025; // Rentang +/- ~2.5 km
+    const offsetLat = ((Math.abs(hash) % 100) / 100) * 0.05 - 0.025;
     const offsetLng = (((Math.abs(hash) >> 3) % 100) / 100) * 0.05 - 0.025;
 
     const fallbackCoords = [-7.9850 + offsetLat, 112.6300 + offsetLng];
     this._geocodeCache[cleanStr] = fallbackCoords;
-    return fallbackCoords;
+    return {
+      coords: fallbackCoords,
+      status: "APPROXIMATE_FALLBACK",
+      source: "Estimasi Zona Malang Raya",
+      isExact: false,
+      confidence: "ESTIMATED",
+      message: "Koordinat diperkirakan otomatis berdasarkan area. Anda dapat menggeser pin merah di peta untuk posisi presisi."
+    };
+  },
+
+  /**
+   * Geocoding Alamat Pengiriman Pelanggan menjadi Koordinat [lat, lng]
+   */
+  resolveDestinationCoords: async function(addressStr, explicitCoords = null) {
+    const details = await this.resolveDestinationDetails(addressStr, explicitCoords);
+    return details.coords;
   },
 
   /**
@@ -274,6 +424,8 @@ const MapService = {
    */
   createStorePinIcon: function() {
     if (typeof L === "undefined") return null;
+    const store = this.getStoreOrigin();
+    const shortName = (store.name || "Toko").split("(")[0].trim();
     return L.divIcon({
       className: "origin-store-pin",
       html: `
@@ -283,7 +435,7 @@ const MapService = {
           </div>
           <div class="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-slate-950 text-white text-[10px] font-bold px-2 py-0.5 rounded-md shadow-lg whitespace-nowrap border border-blue-400/80 flex items-center gap-1">
             <span class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span>
-            Toko Asal (Kendalpayak)
+            ${shortName} (Asal)
           </div>
         </div>
       `,
@@ -374,8 +526,9 @@ const MapService = {
     const store = this.getStoreOrigin();
     const originCoords = store.coords; // [-8.0415, 112.6315]
 
-    // Selesaikan koordinat tujuan pelanggan
-    const destCoords = await this.resolveDestinationCoords(config.customerAddress, config.destinationCoords);
+    // Selesaikan koordinat & metadata tujuan pelanggan
+    const destDetails = await this.resolveDestinationDetails(config.customerAddress, config.destinationCoords);
+    const destCoords = destDetails.coords;
 
     // Hitung rute jalan & jarak
     const routeInfo = await this.calculateRoute(originCoords, destCoords);
@@ -423,14 +576,21 @@ const MapService = {
       zIndexOffset: 900
     }).addTo(map);
 
-    const updateDestPopup = (coords, dist, eta) => {
+    const updateDestPopup = (coords, dist, eta, details = null) => {
+      const activeDetails = details || destDetails;
+      const isEst = activeDetails && activeDetails.confidence === "ESTIMATED";
+      const isCustAcc = activeDetails && activeDetails.status === "CUSTOMER_PROFILE";
+      
       destMarker.bindPopup(`
         <div class="p-1 text-xs">
           <div class="flex items-center gap-1.5 text-rose-700 font-bold mb-1">
             <i class="fa-solid fa-store"></i> ${customerName}
           </div>
-          <div class="px-2 py-0.5 mb-1.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 inline-block uppercase">
-            Titik Tujuan Pengiriman (Destination)
+          <div class="flex items-center gap-1.5 mb-1.5">
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 uppercase">
+              Titik Tujuan (Destination)
+            </span>
+            ${isCustAcc ? '<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">● Akun Pembeli</span>' : ''}
           </div>
           <p class="text-slate-700 text-[11px] leading-relaxed"><b>Alamat Pengiriman:</b> ${config.customerAddress || 'Lokasi Terpilih'}</p>
           ${config.customerPhone ? `<p class="text-[11px] text-slate-500 mt-0.5">WhatsApp: <b>${config.customerPhone}</b></p>` : ''}
@@ -443,12 +603,13 @@ const MapService = {
             <b class="text-amber-600 font-mono">±${eta} Menit</b>
           </div>
           <span class="text-[10px] font-mono text-slate-400 block mt-1">GPS: ${coords[0].toFixed(5)}, ${coords[1].toFixed(5)}</span>
+          ${isEst ? '<div class="mt-1.5 p-1.5 bg-amber-50 border border-amber-200 rounded-lg text-[10px] text-amber-800 leading-tight">📍 <b>Catatan:</b> Alamat diperkirakan otomatis. Geser pin merah jika ingin posisi lebih spesifik.</div>' : ''}
           ${config.allowDragDestination ? '<p class="text-[10px] text-blue-600 font-semibold mt-1">💡 Anda dapat menggeser pin ini atau klik peta untuk mengubah titik antar.</p>' : ''}
         </div>
       `);
     };
 
-    updateDestPopup(destCoords, routeInfo.distanceKm, routeInfo.durationMinutes);
+    updateDestPopup(destCoords, routeInfo.distanceKm, routeInfo.durationMinutes, destDetails);
 
     // 3. PLOT RUTE PENGIRIMAN (POLYLINE)
     let polylines = [];
@@ -608,6 +769,7 @@ const MapService = {
       truckMarker,
       originCoords,
       destCoords,
+      destDetails,
       routeInfo,
       waypoints,
       fitBounds: () => map.fitBounds(L.latLngBounds([originCoords, destCoords, ...waypoints]), { padding: [45, 45] }),
